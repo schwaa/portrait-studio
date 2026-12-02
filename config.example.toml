@@ -1,0 +1,5 @@
+[studio]
+# Use the base origin, without an API path.
+url = ""
+# Use "none" for a Studio that allows keyless access on a trusted private LAN.
+auth = "required"

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portrait Studio — Studio Connection</title>
+<style>
+  :root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
+  main { max-width: 38rem; margin: 8vh auto; padding: 0 1rem; }
+  dd { margin: 0 0 0.65rem; overflow-wrap: anywhere; }
+  button { font: inherit; min-height: 44px; padding: 0.4rem 0.8rem; }
+</style>
+<main>
+  <h1>Portrait Studio</h1>
+  <h2>Studio Connection</h2>
+  <dl>
+    <dt>Studio URL</dt><dd id="url">Loading…</dd>
+    <dt>Access key</dt><dd id="key">Loading…</dd>
+  </dl>
+  <button id="test" type="button" disabled>Test connection</button>
+  <p id="result" role="status"></p>
+  <ul id="films" aria-label="Slate films" hidden></ul>
+</main>
+<script src="/connection.js" defer></script>
+</html>
