@@ -1,0 +1,39 @@
+name: Check Portrait Studio
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UV_PROJECT_ENVIRONMENT: venv
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.11.3'
+          enable-cache: false
+      - name: Install FFmpeg for video-frame tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends ffmpeg
+      - name: Install locked dependencies
+        run: |
+          uv lock --check
+          uv sync --frozen
+      - name: Check browser scripts
+        run: |
+          for script in ./*.js; do node --check "$script"; done
+      - name: Run offline tests
+        run: venv/bin/python -m unittest discover -s tests -v

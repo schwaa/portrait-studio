@@ -1,0 +1,14 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {"image": "portrait.png"}
+  },
+  "2": {
+    "class_type": "ImageScaleBy",
+    "inputs": {"image": ["1", 0], "upscale_method": "lanczos", "scale_by": 2.0}
+  },
+  "3": {
+    "class_type": "PreviewImage",
+    "inputs": {"images": ["2", 0]}
+  }
+}

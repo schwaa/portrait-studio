@@ -1,24 +1,86 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Portrait Studio — Studio Connection</title>
-<style>
-  :root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; }
-  main { max-width: 38rem; margin: 8vh auto; padding: 0 1rem; }
-  dd { margin: 0 0 0.65rem; overflow-wrap: anywhere; }
-  button { font: inherit; min-height: 44px; padding: 0.4rem 0.8rem; }
-</style>
-<main>
-  <h1>Portrait Studio</h1>
-  <h2>Studio Connection</h2>
-  <dl>
-    <dt>Studio URL</dt><dd id="url">Loading…</dd>
-    <dt>Access key</dt><dd id="key">Loading…</dd>
-  </dl>
-  <button id="test" type="button" disabled>Test connection</button>
-  <p id="result" role="status"></p>
-  <ul id="films" aria-label="Slate films" hidden></ul>
-</main>
-<script src="/connection.js" defer></script>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Character Library · Portrait Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/ui.js" defer></script>
+  <script src="/library.js" defer></script>
+  <script src="/video-frames.js" defer></script>
+</head>
+<body>
+  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"><a href="/" aria-current="page">Library</a><a href="/batches">Batches</a><a href="/planner">Episodes</a><a href="/workflows">Workflows</a><a href="/vision">Vision</a><a href="/studio">Connection</a></nav></header>
+  <main class="shell library-shell">
+    <div class="library-heading">
+      <div><h1>Character library</h1><p>Find a character, browse their looks, and cast them in your next film.</p></div>
+      <div class="actions">
+        <button id="vision-backfill" type="button" class="secondary">Fill missing traits</button>
+        <button id="import-person" type="button" class="secondary">Import package</button>
+        <button id="new-person" type="button">+ New character</button>
+      </div>
+    </div>
+    <p id="vision-backfill-status" class="notice" role="status" hidden></p>
+    <form id="search-form" class="search-bar" role="search">
+      <label class="visually-hidden" for="character-search">Search characters</label>
+      <input id="character-search" name="q" type="search" placeholder="Search by name or description" autocomplete="off">
+      <button id="toggle-filters" class="secondary" type="button" aria-controls="filters" aria-expanded="false">Filters</button>
+      <button id="submit-search" class="visually-hidden" type="submit">Search</button>
+    </form>
+    <div class="library-layout">
+      <aside id="filters" aria-label="Character filters" class="filter-panel">
+        <div class="filter-heading"><h2>Filters</h2><button class="text-button" id="clear-filters" type="button" disabled>Clear all</button></div>
+        <div id="search-traits"></div>
+        <button id="apply-mobile-filters" class="secondary" type="button">Show results</button>
+      </aside>
+      <section id="library-results" aria-label="Character results" aria-busy="true">
+        <div class="results-bar">
+          <p id="result-count" role="status">Loading library…</p>
+          <label class="sort-control">Sort <select id="sort-by" aria-label="Sort characters"><option value="name">Name A–Z</option><option value="name-desc">Name Z–A</option></select></label>
+        </div>
+        <div class="filter-chips" id="active-filters" aria-label="Active filters" hidden></div>
+        <p id="empty" class="empty-state" hidden></p>
+        <ul class="people" id="people"></ul>
+        <nav id="pagination" class="pagination" aria-label="Result pages" hidden>
+          <button class="secondary" id="previous-page" type="button">Previous</button>
+          <form id="page-form"><label>Page <input name="page" type="number" min="1" aria-label="Page number" required></label><span id="page-total"></span><button class="secondary" type="submit">Go</button></form>
+          <button class="secondary" id="next-page" type="button">Next</button>
+        </nav>
+      </section>
+    </div>
+    <dialog id="create-panel" aria-labelledby="create-title">
+      <div class="detail-heading"><h2 id="create-title">New character</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <form id="create-form">
+        <div class="name-field">
+          <label for="create-name">Name</label>
+          <div class="name-controls"><input id="create-name" name="name" required maxlength="200" autofocus><button id="random-name" class="secondary" type="button">Random name</button></div>
+        </div>
+        <label>Description <textarea name="description" rows="3" maxlength="4000"></textarea></label>
+        <label>Portrait source <select id="create-source"><option value="photos">Photos</option><option value="video">Video</option></select></label>
+        <div id="create-photo-source">
+          <label>Reference stills <input id="stills" type="file" accept=".png,.jpg,.jpeg,.webp" multiple required></label>
+          <p class="hint">Put the front view first. Choose any still as the canonical portrait.</p>
+          <ol id="still-order" class="still-order"></ol>
+        </div>
+        <div id="create-video-source" hidden>
+          <button id="open-video-frame" data-video-source="create" type="button" class="secondary">Choose frame from video</button>
+          <p id="create-frame-status" class="hint" role="status">The selected frame becomes this character’s first portrait.</p>
+          <figure id="create-frame-preview" class="video-frame-figure" hidden><img alt="Selected canonical portrait"></figure>
+        </div>
+        <button type="submit">Save character</button>
+        <p id="create-notice" class="notice" role="status"></p>
+      </form>
+    </dialog>
+    <!-- video-frame-dialog -->
+    <dialog id="import-panel" aria-labelledby="import-title">
+      <div class="detail-heading"><h2 id="import-title">Import a person package</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <form id="import-form">
+        <label>Package folder <input id="folder" type="file" webkitdirectory multiple required autofocus></label>
+        <p class="hint">Unzip downloads first, then choose the folder containing <code>person.json</code> and <code>stills/</code>. Keep any <code>reference-sets/</code> folder alongside them.</p>
+        <button type="submit">Import package</button>
+        <p id="import-notice" class="notice" role="status"></p>
+      </form>
+    </dialog>
+  </main>
+</body>
 </html>

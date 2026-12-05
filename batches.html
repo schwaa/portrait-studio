@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Batches · Portrait Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/ui.js" defer></script>
+  <script src="/batches.js" defer></script>
+</head>
+<body>
+  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"><a href="/">Library</a><a href="/batches" aria-current="page">Batches</a><a href="/planner">Episodes</a><a href="/workflows">Workflows</a><a href="/vision">Vision</a><a href="/studio">Connection</a></nav></header>
+  <main class="shell">
+    <h1>Portrait batches</h1>
+    <p>Bring photos into your library first. Then prepare studio versions using a workflow you choose.</p>
+    <section class="panel">
+      <span class="eyebrow">Step 1 · Import</span>
+      <h2>Add characters</h2>
+      <form id="batch-import">
+        <label>How to group these photos
+          <select id="import-mode"><option value="folders">One character per folder, or person packages</option><option value="files">One character per photo</option></select>
+        </label>
+        <label id="folder-choice">Select a folder <input id="batch-folder" type="file" webkitdirectory multiple></label>
+        <label id="file-choice" hidden>Select photos <input id="batch-files" type="file" accept=".png,.jpg,.jpeg,.webp" multiple></label>
+        <p id="import-help" class="hint">For ordinary folders, a photo named “front” or “canonical” comes first; otherwise the first filename is used. Packages keep their own name and canonical photo.</p>
+        <p id="import-preview" class="hint">No photos selected.</p>
+        <button type="submit" disabled>Import characters</button>
+        <p id="import-status" class="notice" role="status"></p>
+        <details id="import-report" hidden><summary>Import report</summary><textarea id="import-log" rows="8" readonly aria-label="Import report"></textarea></details>
+      </form>
+    </section>
+    <section class="panel settings-panel">
+      <span class="eyebrow">Step 2 · Prepare</span>
+      <h2>Prepare portraits or reference sheets</h2>
+      <p id="batch-kind-hint" class="hint">Uses each character’s default photo. Originals stay as they are.</p>
+      <form id="prepare-form">
+        <label>Batch type <select id="batch-kind"><option value="photo">Portrait edits</option><option value="sheet">Krea2 reference sheets</option></select></label>
+        <label>Find characters <input id="batch-search" type="search" placeholder="Name or description"></label>
+        <div id="results-controls" class="actions"><span id="selection-count">0 selected</span><button id="select-page" class="secondary" type="button">Select this page</button><button id="clear-selection" class="secondary" type="button">Clear selection</button></div>
+        <div id="batch-people" class="trait-grid"></div>
+        <div class="actions"><button id="batch-prev" class="secondary" type="button">Previous</button><span id="batch-page"></span><button id="batch-next" class="secondary" type="button">Next</button></div>
+        <label>Workflow <select id="batch-workflow" required></select></label>
+        <p id="workflow-help" class="hint">Only registered single-photo ComfyUI workflows appear here. <a href="/workflows">Open Workflow settings</a>.</p>
+        <label id="batch-modifier-field" hidden>Prompt modifier (optional) <input id="batch-modifier" maxlength="1000"></label>
+        <button type="submit" disabled>Start preparation</button>
+        <p id="prepare-status" class="notice" role="status"></p>
+      </form>
+    </section>
+    <section class="panel settings-panel" id="batch-progress">
+      <h2>Render progress</h2>
+      <p class="hint">Preparation continues if you leave this page.</p>
+      <label>Recent batches <select id="batch-runs"></select></label>
+      <p id="batch-summary" role="status">No batch selected.</p>
+      <div class="actions"><label>Show <select id="batch-status-filter"><option value="">All results</option><option value="issue">Needs attention</option><option value="done">Completed</option></select></label><button id="select-failed" class="secondary" type="button" hidden>Select failed for retry</button></div>
+      <ul id="batch-results"></ul>
+      <button id="batch-more" class="secondary" type="button" hidden>Show more results</button>
+    </section>
+    <dialog id="batch-sheet-preview" aria-labelledby="batch-sheet-title">
+      <div class="detail-heading"><h2 id="batch-sheet-title">Reference crops</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <div id="batch-sheet-views" class="sheet-views"></div>
+      <a id="batch-sheet-open" class="download">Open set and adjust crops</a>
+    </dialog>
+  </main>
+</body>
+</html>

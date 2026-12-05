@@ -2,7 +2,7 @@
 
 ## Current implementation
 
-The standalone Python app serves a local-only connection screen and performs a read-only Slate film listing. The Spark's keyless LAN connection has been verified. The person package, character library, edits, and casting below are planned, not implemented.
+The standalone FastAPI app serves a searchable library, photo and video-frame import, original and look-specific profiles, character sheets and crops, portable package export, and show and episode plans. Optional connectors register standalone ComfyUI workflows, fill traits through a Vision server, and connect to Imagination Studio for Qwen edits, casting, and MiniMax H3 training. Each provider keeps its own queue.
 
 ## Public contract
 
@@ -18,9 +18,10 @@ flowchart LR
     API --> Store[Portrait Studio catalog and media]
     API --> Comfy[Configured ComfyUI]
     API --> Slate[Configured Imagination Studio]
+    API --> Vision[Configured Vision endpoint]
 ```
 
-The Spark is a deployment target, not a requirement. FastAPI is the target API framework; the current connection screen uses the Python standard library. Standalone users do not need ImageBot or Hermes. The browser never receives provider credentials or talks directly to ComfyUI or Imagination Studio.
+The local app needs neither ImageBot nor Hermes. A DGX Spark can run Imagination Studio as an optional provider; it is not needed to install or use the library. The browser does not receive provider credentials.
 
 ## Ownership
 
@@ -33,12 +34,18 @@ The Spark is a deployment target, not a requirement. FastAPI is the target API f
 
 ## Configuration and access
 
-- Portrait Studio owns its ignored `config.toml`. The example contains no deployment addresses. Each connector has its own configured URL; the ComfyUI URL is not derived from the Studio URL.
+- Portrait Studio owns its ignored local deployment configuration and runtime preset storage. The example contains no deployment addresses. Imagination Studio and standalone ComfyUI have independent endpoints; **Settings → Workflows** edits only the standalone endpoint and presets. Edits select a stored workflow ID, never a client-supplied endpoint.
 - Keep opt-in keyless HTTP for a trusted private LAN. When Studio requires a key, the backend takes it from `IMAGINATION_STUDIO_ACCESS_KEY` and uses HTTPS or an encrypted tunnel for remote authentication. No Hermes-specific config in the standalone app.
-- The current web screen binds to loopback. Decide service authentication and network access before exposing the backend beyond loopback. For the PWA, ImageBot should authenticate the phone session and proxy to a deployment-configured Portrait Studio origin. A keyless Studio connection does not imply a keyless Portrait Studio API.
+- The app binds to loopback by default. The explicit private LAN mode has no sign-in or per-user permissions: any device that can reach the app can read and change the library, change provider settings, and run jobs. Do not expose it to the internet, put it behind an unauthenticated public reverse proxy, or use it on an untrusted LAN.
 
 ## API and casting constraints
 
 Expose the same character, look, reference image, and edit-job operations to both interfaces. The standalone web UI also uses the episode and export operations. Keep the contract independent of ComfyUI node IDs and Slate storage paths.
 
-Slate casting reads a person package, uploads its stills through Slate's own API, and merges only the intended cast entries into the target film. Use stable character IDs for duplicate-free retries. Preserve unrelated cast, shots, and metadata. The deployed Slate client sends the loaded `updatedAt` with whole-film saves and expects a `409` on stale writes; verify that contract before trusting a live write. On conflict, re-read and reapply only the intended cast change, never resend the stale film. The exported film cast is independent: subsequent library edits must not change it. LoRA files are separate, tagged with their base model, and never included in the package.
+Profile traits and look-specific overrides are local library metadata outside the strict v1 person-package folder. Keep saved workflow revisions and provider job metadata local as well; exports remain portable snapshots.
+
+Back up the app’s data directory as a unit, including the library’s sibling folders for looks, reference sets, settings, jobs, training records, and shows. A person package is an interchange copy, not a full backup. It omits local traits, provider settings, show plans, and weights.
+
+Slate casting builds a snapshot from the person's package metadata and selected library photos or looks. It uploads the stills through Slate's own API, front reference first, and appends a cast entry with a stable character ID. Repeating a cast leaves that snapshot alone. Film writes submit the loaded `updatedAt`; on `409`, the connector re-reads the film and reapplies only the append once. Subsequent library edits do not change the film. LoRA files are separate, tagged with their base model, and never included in the package.
+
+Show plans are local JSON files beside the library. Each links existing Studio film IDs and stores recurring character IDs plus episode-specific guests and exclusions. Preview is read-only. Send uses the previewed plan revision and appends the missing people in a single film write; changing a plan only changes future previews and never removes existing film actors.

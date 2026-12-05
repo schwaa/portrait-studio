@@ -1,4 +1,3 @@
-import http.client
 import json
 import os
 import socket
@@ -10,7 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from portrait_studio import FILMS_PATH, KEY_VAR, load_connection, make_server
+from fastapi.testclient import TestClient
+
+from portrait_studio import FILMS_PATH, KEY_VAR, create_app, load_connection
 
 FIXTURE_KEY = "synthetic-only-key"
 
@@ -54,14 +55,9 @@ def fake_studio(*, films=(), require_key=True, redirect=""):
     return ThreadingHTTPServer(("127.0.0.1", 0), Studio), seen
 
 
-def request(port, method="POST", path="/api/studio/test", *, headers=None):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-    try:
-        conn.request(method, path, headers={"X-Portrait-Studio": "connection-test"} if headers is None else headers)
-        response = conn.getresponse()
-        return response.status, json.loads(response.read())
-    finally:
-        conn.close()
+def request(client, method="POST", path="/api/studio/test", *, headers=None):
+    response = client.request(method, path, headers={"X-Portrait-Studio": "connection-test"} if headers is None else headers)
+    return response.status_code, response.json()
 
 
 class ConnectionTests(unittest.TestCase):
@@ -76,7 +72,8 @@ class ConnectionTests(unittest.TestCase):
                 f"[studio]\nurl = {json.dumps(url)}\nauth = {json.dumps(auth)}\n", encoding="utf-8",
             )
         with patch.dict(os.environ, {KEY_VAR: key}):
-            return serving(make_server(load_connection(self.config_path), 0))
+            return TestClient(create_app(load_connection(self.config_path), self.config_path.parent / "people"),
+                              base_url="http://localhost")
 
     def test_unset_url(self):
         with self.app(key=FIXTURE_KEY) as port:

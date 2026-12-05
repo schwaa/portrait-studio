@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Episode Planner · Portrait Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/planner.js" defer></script>
+</head>
+<body>
+  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"><a href="/">Library</a><a href="/planner" aria-current="page">Episodes</a><a href="/workflows">Workflows</a><a href="/vision">Vision</a><a href="/studio">Connection</a></nav></header>
+  <main class="shell">
+    <h1>Episode planner</h1>
+    <p>Plan locally. Send one episode at a time to an existing Imagination Studio film.</p>
+    <section class="panel" aria-label="Shows">
+      <form id="new-show" class="actions">
+        <label>New show name <input name="name" maxlength="120" required></label>
+        <button>Create show</button>
+      </form>
+      <label>Show <select id="show-picker"></select></label>
+    </section>
+    <p id="planner-notice" class="notice" role="status"></p>
+    <section class="panel" id="show-editor" hidden>
+      <fieldset id="plan-controls">
+        <legend>Edit show plan</legend>
+        <label>Show name <input id="show-name" maxlength="120"></label>
+        <label class="roster-search">Find cast members <input id="roster-search" type="search" placeholder="Search the character library"></label>
+        <h2>Recurring cast</h2>
+        <div id="recurring-cast" class="trait-grid"></div>
+        <h2>Episodes</h2>
+        <div class="actions">
+          <label>Link an existing film <select id="link-film"></select></label>
+          <button id="link-episode" type="button">Link film</button>
+        </div>
+        <p id="film-notice" class="hint"></p>
+        <div id="episode-controls" hidden>
+          <label>Episode <select id="episode-picker"></select></label>
+          <h3>Recurring cast in this episode</h3>
+          <div id="episode-recurring" class="trait-grid"></div>
+          <h3>Guest cast for this episode</h3>
+          <div id="episode-guests" class="trait-grid"></div>
+          <fieldset id="episode-references" class="trait-grid">
+            <legend>Reference sets for this episode</legend>
+            <label>Cast member <select id="reference-member"></select></label>
+            <label>Reference set <select id="episode-reference-set"></select></label>
+            <label id="episode-pair-label" hidden>Reference pair <select id="episode-pair"><option value="dialogue">Close-up + Front</option><option value="wide">Front + Side</option></select></label>
+            <p id="episode-reference-notice" class="hint" role="status"></p>
+          </fieldset>
+          <button id="unlink-episode" type="button" class="secondary">Unlink from plan</button>
+        </div>
+        <div class="actions">
+          <button id="save-plan" type="button">Save plan</button>
+          <button id="discard-plan" type="button" class="secondary">Discard unsaved changes</button>
+        </div>
+      </fieldset>
+      <section id="transfer-controls" hidden>
+        <h2>Send episode to Studio</h2>
+        <p>Uses the reference pair selected for each character, or their default photo and remaining originals. Existing film cast is never removed or replaced.</p>
+        <button id="preview-cast" type="button" class="secondary">Preview cast</button>
+        <div id="cast-preview" hidden>
+          <h3 id="preview-film"></h3>
+          <p id="existing-cast"></p>
+          <ul id="planned-cast"></ul>
+          <button id="send-episode" type="button">Send this episode</button>
+        </div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,23 @@
+{
+  "1": {"class_type": "LoadImage", "inputs": {"image": "person.png"}},
+  "2": {"class_type": "LoadImage", "inputs": {"image": "outfit.png"}},
+  "3": {"class_type": "UNETLoader", "inputs": {"unet_name": "qwen_image_edit_2509_fp8_e4m3fn.safetensors", "weight_dtype": "default"}},
+  "4": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors", "type": "qwen_image"}},
+  "5": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_vae.safetensors"}},
+  "6": {"class_type": "ClothesSegment", "inputs": {"images": ["1", 0], "Upper-clothes": true, "Skirt": true, "Dress": true, "Belt": true, "Pants": true, "Left-arm": true, "Right-arm": true, "Left-leg": true, "Right-leg": true, "Left-shoe": true, "Right-shoe": true}},
+  "7": {"class_type": "ClothesSegment", "inputs": {"images": ["2", 0], "Upper-clothes": true, "Skirt": true, "Dress": true, "Belt": true, "Pants": true, "Left-shoe": true, "Right-shoe": true, "background": "Color", "background_color": "#808080"}},
+  "8": {"class_type": "ClothesSegment", "inputs": {"images": ["1", 0], "Hair": true, "Face": true, "Hat": true, "Sunglasses": true}},
+  "17": {"class_type": "GrowMask", "inputs": {"mask": ["6", 1], "expand": 24, "tapered_corners": true}},
+  "18": {"class_type": "MaskBlur+", "inputs": {"mask": ["17", 0], "amount": 6, "device": "cpu"}},
+  "19": {"class_type": "GrowMask", "inputs": {"mask": ["8", 1], "expand": 12, "tapered_corners": true}},
+  "21": {"class_type": "MaskComposite", "inputs": {"destination": ["18", 0], "source": ["19", 0], "x": 0, "y": 0, "operation": "subtract"}},
+  "10": {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {"clip": ["4", 0], "vae": ["5", 0], "image1": ["1", 0], "image2": ["7", 0], "prompt": "Replace only the clothes of the person in image 1 with the garments shown on the plain gray background in image 2. Fit the garments to the same person in the same pose. Match the fabric, colors, patterns, and garment design. Use image 1 as the composition and keep the face, hair, hands, background, and framing unchanged."}},
+  "11": {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {"clip": ["4", 0], "vae": ["5", 0], "image1": ["1", 0], "image2": ["7", 0], "prompt": ""}},
+  "12": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["3", 0], "shift": 3.1}},
+  "15": {"class_type": "VAEEncode", "inputs": {"pixels": ["1", 0], "vae": ["5", 0]}},
+  "16": {"class_type": "SetLatentNoiseMask", "inputs": {"samples": ["15", 0], "mask": ["21", 0]}},
+  "20": {"class_type": "KSampler", "inputs": {"seed": 42, "steps": 25, "cfg": 4.5, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0, "model": ["12", 0], "positive": ["10", 0], "negative": ["11", 0], "latent_image": ["16", 0]}},
+  "30": {"class_type": "VAEDecode", "inputs": {"samples": ["20", 0], "vae": ["5", 0]}},
+  "31": {"class_type": "ImageCompositeMasked", "inputs": {"destination": ["1", 0], "source": ["30", 0], "mask": ["21", 0], "x": 0, "y": 0, "resize_source": true}},
+  "40": {"class_type": "SaveImage", "inputs": {"images": ["31", 0], "filename_prefix": "portrait-outfit"}}
+}

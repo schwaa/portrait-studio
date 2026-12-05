@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vision Settings · Portrait Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/vision.js" defer></script>
+</head>
+<body>
+  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"><a href="/">Library</a><a href="/planner">Episodes</a><a href="/workflows">Workflows</a><a href="/vision" aria-current="page">Vision</a><a href="/studio">Connection</a></nav></header>
+  <main class="shell">
+    <h1>Vision settings</h1>
+    <p>Describe characters and fill missing search traits as new photos arrive.</p>
+    <section class="panel" aria-labelledby="provider-title">
+      <h2 id="provider-title">Vision server</h2>
+      <form id="vision-form">
+        <label>Server URL <input name="url" type="url" placeholder="http://vision-server:1234" maxlength="2048"></label>
+        <label>Vision model ID <input name="model" list="vision-models" maxlength="200" autocomplete="off"></label>
+        <datalist id="vision-models"></datalist>
+        <p class="hint">Use LM Studio or another OpenAI-compatible server. Leave the model blank to pause processing. New photos stay queued.</p>
+        <div class="actions"><button id="test-vision" class="secondary" type="button">Test connection</button><button type="submit">Save settings</button></div>
+        <p id="vision-notice" class="notice" role="status"></p>
+      </form>
+    </section>
+    <section class="panel settings-panel" aria-labelledby="queue-title">
+      <div class="detail-heading"><h2 id="queue-title">Photo analysis queue</h2><button id="retry-vision" class="secondary" type="button" disabled>Retry waiting and failed</button></div>
+      <p id="queue-summary" class="hint">Loading queue…</p>
+      <p id="queue-error" class="hint" hidden></p>
+      <p class="hint">New photos are available immediately. Completed analysis fills blanks without changing your edits. Existing library photos are not scanned retroactively.</p>
+    </section>
+  </main>
+</body>
+</html>

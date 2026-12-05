@@ -1,0 +1,16 @@
+    <dialog id="video-frame-dialog" aria-labelledby="video-frame-title">
+      <div class="detail-heading"><h2 id="video-frame-title">Import frame from video</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <form id="video-frame-upload">
+        <label>Video clip <input type="file" name="clip" aria-describedby="video-clip-help" required></label>
+        <p id="video-clip-help" class="hint">Choose an MP4, MOV, or WebM up to 64 MiB and 2 minutes. On a phone, use Browse to open Files or Downloads. If the clip is only in Photos, use Share → Save to Files first. Only the chosen still is kept.</p>
+        <button type="submit" class="secondary">Upload and preview</button>
+      </form>
+      <form id="video-frame-save" hidden>
+        <figure class="video-frame-figure"><img id="video-frame-preview" alt="Frame selected from the uploaded clip"></figure>
+        <label>Frame time <input type="range" name="at" min="0" step="1" value="0"></label>
+        <div class="actions"><output id="video-frame-time"></output><button id="video-frame-last" type="button" class="secondary">Last frame</button></div>
+        <label id="video-frame-name">Alternate name <input name="name" maxlength="100" value="Video frame" required></label>
+        <button type="submit">Save as alternate</button>
+      </form>
+      <p id="video-frame-notice" class="notice" role="status"></p>
+    </dialog>

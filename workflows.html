@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workflow Settings · Portrait Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/workflows.js" defer></script>
+</head>
+<body>
+  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"><a href="/">Library</a><a href="/planner">Episodes</a><a href="/workflows" aria-current="page">Workflows</a><a href="/vision">Vision</a><a href="/studio">Connection</a></nav></header>
+  <main class="shell">
+    <h1>Workflow settings</h1>
+    <p>Set up a standalone ComfyUI server and register workflows for later use. This page never runs a workflow.</p>
+    <section class="panel">
+      <h2>Standalone ComfyUI</h2>
+      <form id="endpoint-form">
+        <label>ComfyUI base URL <input type="url" name="url" placeholder="http://comfyui-host:8188" maxlength="2048"></label>
+        <p class="hint">Leave blank to clear. This doesn’t change Imagination Studio.</p>
+        <button>Save endpoint</button>
+      </form>
+    </section>
+    <section class="panel settings-panel">
+      <h2>Register a workflow</h2>
+      <p>Choose a trusted ComfyUI API-format export. Install its required models, custom nodes, and LoRAs on your ComfyUI server.</p>
+      <form id="workflow-form">
+        <label>Workflow name <input name="name" maxlength="120" required></label>
+        <label>Workflow type <select name="kind"><option value="appearance">Appearance edit</option><option value="outfit">Outfit swap</option><option value="sheet">Krea2 character sheet</option><option value="upscale">Photo upscale</option></select></label>
+        <label>API workflow JSON <input name="file" type="file" accept=".json,application/json" required></label>
+        <p class="hint">Need a starter? <a href="/workflows/portrait-upscale-2x.json" download>Download the 2× Lanczos upscale graph</a>. Select Photo upscale and bind <code>1:image</code> and output <code>3</code>.</p>
+        <div class="trait-grid" id="workflow-bindings" hidden>
+          <label>Character image <select name="image" required></select></label>
+          <label>Outfit reference (optional) <select name="outfit"></select></label>
+          <label>Prompt (optional) <select name="prompt"></select></label>
+          <label>Seed (optional) <select name="seed"></select></label>
+          <label>Image output node <select name="output" required></select></label>
+        </div>
+        <button id="save-workflow" disabled>Register workflow</button>
+      </form>
+    </section>
+    <p id="settings-notice" class="notice" role="status"></p>
+    <section class="panel">
+      <h2>Registered workflows</h2>
+      <p class="hint">With an endpoint set, registered workflows appear in the character page’s workflow menu. Registration does not verify that a graph can render.</p>
+      <ul id="registered"></ul>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Character · Portrait Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/ui.js" defer></script>
+  <script src="/character.js" defer></script>
+  <script src="/edits.js" defer></script>
+  <script src="/reference-sets.js" defer></script>
+  <script src="/video-frames.js" defer></script>
+  <script src="/training.js" defer></script>
+</head>
+<body>
+  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"><a href="/" aria-current="true">Library</a><a href="/batches">Batches</a><a href="/planner">Episodes</a><a href="/workflows">Workflows</a><a href="/vision">Vision</a><a href="/studio">Connection</a></nav></header>
+  <main class="shell character-shell">
+    <a id="back-library" class="back-link" href="/">← Back to library</a>
+    <p id="character-notice" class="notice" role="status">Opening character…</p>
+    <article id="detail" aria-labelledby="person-name" hidden>
+      <div class="character-heading">
+        <div><span class="eyebrow">Character profile</span><h1 id="person-name"></h1><p id="description"></p>
+          <button class="text-button" id="open-description" type="button">Edit description</button></div>
+        <div class="actions">
+          <button id="open-edit" type="button">Edit photo</button>
+          <button id="open-cast" type="button" class="secondary">Cast in Imagination Studio</button>
+          <button id="open-sheet-split" type="button" class="secondary">Split Krea2 sheet</button>
+          <button id="open-sheet-generate" type="button" class="secondary">Generate Krea2 sheet</button>
+          <button id="open-video-frame" type="button" class="secondary">Import frame from video</button>
+          <button id="open-training" type="button" class="secondary">Train LoRA</button>
+          <a class="download" id="download" download>Export character package</a>
+        </div>
+      </div>
+      <div class="character-layout">
+        <section class="photo-workspace" aria-label="Character photos">
+          <figure class="main-photo panel">
+            <img id="selected-photo" alt="">
+            <figcaption class="photo-caption">
+              <span id="selected-caption"></span>
+              <div class="actions">
+                <button id="make-default" type="button" class="secondary">Make default</button>
+                <button id="open-upscale" type="button" class="secondary" disabled>Upscale photo</button>
+                <button id="delete-render" type="button" class="danger secondary" hidden>Delete render</button>
+                <a class="download" id="download-look" download hidden>Export selected look</a>
+              </div>
+            </figcaption>
+          </figure>
+          <aside class="alternate-rail" aria-labelledby="alternate-heading">
+            <h2 id="alternate-heading">Photos &amp; looks</h2>
+            <div id="alternates" class="alternates"></div>
+          </aside>
+        </section>
+        <section class="panel profile-panel" aria-labelledby="profile-heading">
+          <span class="eyebrow">Selected photo</span>
+          <h2 id="profile-heading">Profile</h2>
+          <button id="analyze-photo" type="button" class="secondary" disabled>Analyze now</button>
+          <p id="analyze-photo-status" class="hint" role="status"></p>
+          <dl id="profile-summary"></dl>
+          <details id="profile-editor">
+            <summary id="profile-title">Edit profile</summary>
+            <form id="profile-form">
+              <div id="profile-traits" class="trait-grid"></div>
+              <button type="submit" disabled>Save profile</button>
+              <p id="profile-notice" class="hint" role="status"></p>
+            </form>
+          </details>
+        </section>
+      </div>
+      <p id="edit-notice" class="notice" role="status"></p>
+      <details id="job-history" class="panel" hidden><summary>Render activity</summary><div id="edit-jobs" class="edit-jobs"></div></details>
+      <section id="reference-sets-panel" class="panel settings-panel" aria-labelledby="reference-sets-title" hidden>
+        <div class="detail-heading"><h2 id="reference-sets-title">Reference sets</h2><a id="full-sheet-link" target="_blank" rel="noopener">Open full sheet</a></div>
+        <label>Saved set <select id="saved-reference-set"></select></label>
+        <div id="saved-reference-views" class="sheet-views"></div>
+        <div class="actions"><button id="adjust-reference-crops" class="secondary" type="button">Adjust crops</button></div>
+        <div class="actions"><button id="open-reference-cast" type="button">Cast reference set</button></div>
+        <a id="reference-batch-link" class="back-link" hidden>← Back to this batch</a>
+      </section>
+      <p id="reference-notice" class="notice" role="status"></p>
+    </article>
+    <dialog id="training-dialog" aria-labelledby="training-title">
+      <div class="detail-heading"><h2 id="training-title">Train a character LoRA</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <p class="hint" id="training-connection"></p>
+      <form id="train-form">
+        <p class="hint">Select 8–24 distinct photos or reference crops of the same character. On the Spark, training uses Studio’s GPU queue and frees memory by stopping ComfyUI.</p>
+        <div id="training-photos" class="gallery-photos" aria-label="Training photos"></div>
+        <label>Trigger word <input name="trigger" required pattern="[a-z][a-z0-9]{3,31}" maxlength="32" autocomplete="off"></label>
+        <label>Training steps <input name="steps" type="number" min="300" max="3000" value="300" required></label>
+        <label>Training size <select name="size"><option value="small">Small · 704 × 384</option><option value="standard">Standard · 928 × 512</option></select></label>
+        <button type="submit" disabled>Start training</button>
+      </form>
+      <section id="training-jobs" hidden aria-label="Training jobs">
+        <label>Training job <select id="training-job"></select></label>
+        <p id="training-job-status" class="hint" role="status"></p>
+        <button id="retry-lora" type="button" class="secondary" hidden>Retry with same photos</button>
+        <button id="collect-lora" type="button" class="secondary" hidden>Save trained weights</button>
+        <a id="download-lora" class="download" download hidden>Download LoRA weights</a>
+        <a id="trainer-studio-link" target="_blank" rel="noopener" hidden>Open Imagination Studio</a>
+      </section>
+      <p id="training-notice" class="notice" role="status"></p>
+    </dialog>
+    <!-- video-frame-dialog -->
+    <dialog id="upscale-dialog" aria-labelledby="upscale-title">
+      <div class="detail-heading"><h2 id="upscale-title">Upscale photo</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <div class="image-inputs">
+        <figure class="panel" id="upscale-source-panel"><img id="upscale-source" alt="Selected portrait before upscaling"><figcaption>Before <span id="upscale-source-size"></span></figcaption></figure>
+        <figure class="panel" id="upscale-result-panel" hidden><img id="upscale-result" alt="Upscaled portrait preview"><figcaption>After <span id="upscale-result-size"></span></figcaption></figure>
+      </div>
+      <form id="upscale-form">
+        <label>Workflow <select name="workflow" required></select></label>
+        <button type="submit" disabled>Run upscale</button>
+      </form>
+      <p><a href="/workflows">Manage upscale workflows</a></p>
+      <div class="actions"><button type="button" id="save-upscale" hidden>Save as alternate</button></div>
+      <p id="upscale-notice" class="notice" role="status"></p>
+    </dialog>
+    <dialog id="sheet-generate-dialog" aria-labelledby="sheet-generate-title">
+      <div class="detail-heading"><h2 id="sheet-generate-title">Generate Krea2 sheet</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <form id="sheet-generate-form">
+        <p class="hint">Uses this character’s default photo and saves a four-view reference set. The default photo stays the same.</p>
+        <label>Sheet workflow <select name="workflow" required></select></label>
+        <p class="hint"><a href="/workflows">Manage sheet workflows</a></p>
+        <p id="sheet-generate-notice" class="notice" role="status"></p>
+        <button type="submit" disabled>Generate reference set</button>
+      </form>
+    </dialog>
+    <dialog id="sheet-split-dialog" class="sheet-dialog" aria-labelledby="sheet-split-title">
+      <div class="detail-heading"><h2 id="sheet-split-title">Split Krea2 sheet</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <form id="sheet-split-form">
+        <label>Reference set name <input name="name" maxlength="100" required value="Krea2 reference set"></label>
+        <div class="actions"><span id="sheet-source-label" class="hint"></span><button id="use-selected-sheet" type="button" class="secondary" hidden>Use selected photo</button></div>
+        <label>Or upload a sheet <input name="file" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        <div id="sheet-editor" hidden>
+          <div id="sheet-layout" class="sheet-layout">
+            <div id="sheet-guide" class="sheet-guide"><img id="sheet-preview" alt="Full sheet with crop guides">
+              <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
+                <line class="sheet-line" y1="0" y2="1000"/><line class="sheet-line" y1="0" y2="1000"/><line class="sheet-line" y1="0" y2="1000"/>
+                <line id="face-bottom-line" x1="0"/>
+              </svg>
+            </div>
+            <fieldset><legend>Crop boundaries</legend>
+              <label>After close-up <input name="cut1" type="range" min="70" max="790" value="325"></label>
+              <label>After front <input name="cut2" type="range" min="140" max="860" value="575"></label>
+              <label>After side <input name="cut3" type="range" min="210" max="930" value="770"></label>
+              <label>Close-up bottom <input name="face_bottom" type="range" min="500" max="1000" value="920"></label>
+              <button id="reset-sheet-cuts" type="button" class="secondary">Reset to Krea2 layout</button>
+            </fieldset>
+          </div>
+          <div id="sheet-crops" class="sheet-views"></div>
+        </div>
+        <p id="sheet-split-notice" class="notice" role="status"></p>
+        <button type="submit" disabled>Save reference set</button>
+      </form>
+    </dialog>
+    <dialog id="reference-cast-dialog" aria-labelledby="reference-cast-title">
+      <div class="detail-heading"><h2 id="reference-cast-title">Cast reference set</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <form id="reference-cast-form">
+        <p id="reference-cast-name"></p>
+        <label>Film or episode <select name="film" required></select></label>
+        <label>Reference pair <select name="mode"><option value="dialogue">Dialogue · Close-up + Front</option><option value="wide">Wider shot · Front + Side</option></select></label>
+        <div id="reference-cast-pair" class="sheet-views"></div>
+        <p class="hint">References are sent in the order shown. Existing cast members are not replaced.</p>
+        <p id="reference-cast-notice" class="notice" role="status"></p>
+        <button type="submit" disabled>Cast character</button>
+      </form>
+    </dialog>
+    <dialog id="description-dialog" aria-labelledby="description-title">
+      <div class="detail-heading"><h2 id="description-title">Edit character description</h2><form method="dialog"><button class="secondary">Cancel</button></form></div>
+      <form id="description-form">
+        <label>Description <textarea name="description" maxlength="4000" rows="5" autofocus></textarea></label>
+        <button type="submit">Save description</button>
+        <p id="description-notice" class="notice" role="status"></p>
+      </form>
+    </dialog>
+    <dialog id="edit-dialog" aria-labelledby="edit-heading">
+      <div class="detail-heading"><h2 id="edit-heading">Edit selected photo</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <p id="edit-dialog-notice" role="status"></p>
+      <form id="edit-form" hidden>
+        <label>Workflow <select name="workflow" required></select></label>
+        <p id="workflow-summary" class="hint"></p>
+        <div id="image-inputs" class="image-inputs" hidden>
+          <figure><figcaption>Person · photo to edit</figcaption><img id="person-input" alt="Selected person"></figure>
+          <figure>
+            <figcaption>Outfit · reference photo</figcaption>
+            <img id="outfit-input" alt="Selected outfit" hidden>
+            <p id="outfit-caption" class="hint">No outfit selected.</p>
+            <div class="outfit-actions">
+              <label class="file-action">Upload photo <input type="file" name="outfit" accept="image/png,image/jpeg,image/webp" aria-label="Upload outfit photo"></label>
+              <button type="button" class="secondary" id="open-gallery">Choose from gallery</button>
+              <button type="button" class="secondary" id="clear-outfit" hidden>Clear outfit</button>
+            </div>
+          </figure>
+        </div>
+        <label id="edit-instruction"><span id="instruction-label">Instruction</span>
+          <textarea name="prompt" required maxlength="4000" rows="2" placeholder="Change the hair to auburn"></textarea></label>
+        <label id="edit-modifier">Prompt modifier (optional) <input name="modifier" maxlength="1000" placeholder="Keep the studio lighting"></label>
+        <button type="submit" id="go-edit">Go</button>
+      </form>
+    </dialog>
+    <dialog id="delete-render-dialog" aria-labelledby="delete-render-title" aria-describedby="delete-render-description">
+      <h2 id="delete-render-title">Delete this render?</h2>
+      <p id="delete-render-description">Permanently delete <strong id="delete-render-name"></strong> from this character’s alternatives. This can’t be undone.</p>
+      <form method="dialog" class="actions">
+        <button class="secondary" autofocus>Cancel</button>
+        <button class="danger" id="confirm-delete-render" type="button">Delete permanently</button>
+      </form>
+    </dialog>
+    <dialog id="cast-dialog" aria-labelledby="cast-title">
+      <form id="cast-form">
+        <h2 id="cast-title">Cast in Imagination Studio</h2>
+        <p id="cast-person"></p>
+        <label>Film or episode <select name="film" required></select></label>
+        <label>Front reference <select name="front" required></select></label>
+        <fieldset><legend>Include reference photos</legend><div id="cast-photos"></div></fieldset>
+        <p class="hint">The front reference is sent first. The film gets its own copy; library changes won’t update it.</p>
+        <p id="cast-notice" class="notice" role="status"></p>
+        <div class="actions">
+          <button id="close-cast" type="button" class="secondary">Close</button>
+          <button id="submit-cast" type="submit" disabled>Cast character</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="outfit-gallery" aria-labelledby="gallery-title">
+      <div class="detail-heading"><h2 id="gallery-title">Choose an outfit photo</h2>
+        <form method="dialog"><button class="secondary" aria-label="Close outfit gallery">Close</button></form>
+      </div>
+      <label>Find a character <input id="gallery-search" type="search" placeholder="Search by name"></label>
+      <label>Character <select id="gallery-character"></select></label>
+      <p id="gallery-notice" role="status"></p>
+      <div id="gallery-photos" class="gallery-photos"></div>
+    </dialog>
+  </main>
+</body>
+</html>

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio Connection · Portrait Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/connection.js" defer></script>
+</head>
+<body>
+  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"><a href="/">Library</a><a href="/planner">Episodes</a><a href="/workflows">Workflows</a><a href="/vision">Vision</a><a href="/studio" aria-current="page">Connection</a></nav></header>
+  <main class="shell">
+    <h1>Studio Connection</h1>
+    <p>Optional. The character library works without Imagination Studio.</p>
+    <dl class="panel"><dt>Studio URL</dt><dd id="url">Loading…</dd><dt>Access key</dt><dd id="key">Loading…</dd></dl>
+    <button id="test" type="button" disabled>Test connection</button>
+    <p id="result" role="status"></p>
+    <ul id="films" aria-label="Slate films" hidden></ul>
+  </main>
+</body>
+</html>
