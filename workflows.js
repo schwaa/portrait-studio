@@ -1,29 +1,41 @@
+'use strict';
+
 (() => {
   const route = '/api/settings/workflows';
-  const headers = {'Content-Type': 'application/json', 'X-Portrait-Studio': 'person-package'};
-  const endpoint = document.getElementById('endpoint-form');
-  const form = document.getElementById('workflow-form');
-  const bindings = document.getElementById('workflow-bindings');
-  const button = document.getElementById('save-workflow');
-  const notice = document.getElementById('settings-notice');
-  const list = document.getElementById('registered');
+  const endpoint = byId('endpoint-form');
+  const form = byId('workflow-form');
+  const bindings = byId('workflow-bindings');
+  const button = byId('save-workflow');
+  const notice = byId('settings-notice');
+  const list = byId('registered');
   let graph;
 
-  async function api(path, method, body) {
-    const response = await fetch(path, body === undefined ? undefined : {method, headers, body});
-    const value = await response.json();
-    if (!response.ok) throw new Error(typeof value.detail === 'string' ? value.detail : 'Could not save settings.');
-    return value;
-  }
+  const deleteDialog = byId('delete-workflow-dialog');
 
   function render(presets) {
     list.replaceChildren(...presets.map(preset => {
-      const item = document.createElement('li');
       const roles = Object.entries(preset.bindings).filter(([, value]) => value).map(([name, value]) => `${name}: ${value}`);
       const kind = {outfit: 'Outfit swap', appearance: 'Appearance edit', sheet: 'Krea2 character sheet', upscale: 'Photo upscale'}[preset.kind];
-      item.textContent = `${preset.name} · ${kind} · Not tested · ${preset.revision.slice(0, 8)} — ${roles.join(', ')}`;
+      const item = node('li', `${preset.name} · ${kind} · Not tested · ${preset.revision.slice(0, 8)} — ${roles.join(', ')} `);
+      const remove = node('button', 'Delete', 'secondary danger');
+      remove.type = 'button';
+      remove.addEventListener('click', () => removePreset(preset));
+      item.append(remove);
       return item;
     }));
+  }
+
+  function removePreset(preset) {
+    byId('delete-workflow-name').textContent = preset.name;
+    deleteDialog.addEventListener('close', async () => {
+      if (deleteDialog.returnValue !== 'delete') return;
+      try {
+        await api(`${route}/${preset.revision}`, {method: 'DELETE'});
+        notice.textContent = `Deleted ${preset.name}.`;
+        render((await api(route)).presets);
+      } catch (error) { notice.textContent = error.message; }
+    }, {once: true});
+    deleteDialog.showModal();
   }
 
   api(route).then(settings => {
@@ -34,7 +46,7 @@
   endpoint.addEventListener('submit', async event => {
     event.preventDefault();
     try {
-      const settings = await api(`${route}/endpoint`, 'PUT', JSON.stringify({url: endpoint.elements.url.value}));
+      const settings = await api(`${route}/endpoint`, {method: 'PUT', body: {url: endpoint.elements.url.value}});
       endpoint.elements.url.value = settings.url;
       notice.textContent = 'Saved standalone endpoint.';
     } catch (error) { notice.textContent = error.message; }
@@ -87,7 +99,7 @@
       }
       const metadata = JSON.stringify({name: form.elements.name.value, kind: form.elements.kind.value, bindings: map});
       // Preserve the uploaded graph's large integer parameters rather than re-serializing through JS Numbers.
-      const saved = await api(route, 'POST', `${metadata.slice(0, -1)},"graph":${graph}}`);
+      const saved = await api(route, {method: 'POST', body: `${metadata.slice(0, -1)},"graph":${graph}}`});
       form.reset();
       graph = undefined;
       bindings.hidden = true;

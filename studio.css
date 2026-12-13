@@ -69,7 +69,6 @@ button.danger.secondary { border-color: #ffb4ac; color: #ffb4ac; }
 .cast-photo img { width: 2.5rem; height: 3.2rem; object-fit: cover; border-radius: .25rem; }
 .roster-check { display: flex; align-items: baseline; gap: .45rem; overflow-wrap: anywhere; }
 #plan-controls { min-width: 0; }
-.alternate-rail h3 { margin: 0 0 .5rem; font-size: 1rem; }
 .alternates { display: grid; gap: .45rem; max-height: clamp(16rem, 55vh, 34rem); overflow: auto; padding: .18rem; }
 .photo-tile { display: grid; gap: .35rem; min-width: 0; width: 100%; padding: .3rem; color: inherit; text-align: left; background: var(--canvas); border: 1px solid var(--border); }
 .photo-tile[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

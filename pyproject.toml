@@ -7,7 +7,20 @@ requires-python = ">=3.12"
 dependencies = ["fastapi>=0.165,<1", "pillow>=12,<13", "python-multipart>=0.0.22,<1", "uvicorn>=0.34,<1"]
 
 [dependency-groups]
-dev = ["httpx2>=2,<3"]
+dev = ["httpx2>=2,<3", "ruff>=0.8,<1"]
 
 [tool.uv]
 package = false
+
+[tool.ruff]
+line-length = 150
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "C4"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["batch_preparation", "character_profiles", "comfy_edits", "episode_planner", "http_guards", "local_store", "looks", "media", "person_package", "person_package_cli", "photo_defaults", "portrait_studio", "provider_http", "reference_sets", "slate_cast", "studio_client", "studio_edits", "tests", "thumbnails", "training", "urls", "video_frames", "vision", "web_edits", "web_library", "workflow_settings"]
+
+[tool.ruff.format]
+quote-style = "single"

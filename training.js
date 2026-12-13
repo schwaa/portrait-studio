@@ -8,21 +8,14 @@
   const notice = byId('training-notice');
   const status = byId('training-job-status');
   const retry = byId('retry-lora');
+  const discard = byId('discard-lora');
   const collect = byId('collect-lora');
   const download = byId('download-lora');
   const studioLink = byId('trainer-studio-link');
   const start = form.querySelector('button[type=submit]');
   const active = new Set(['preparing', 'submitting', 'queued', 'running', 'stopping', 'unconfirmed']);
-  const headers = {'Content-Type': 'application/json', 'X-Portrait-Studio': 'person-package'};
-  const endpoint = `${location.pathname.replace('/characters/', '/api/people/')}/lora`;
-  let studioURL, minPhotos, jobs = new Map(), timer, version = 0, busy = false;
-
-  async function api(url, method = 'GET', data) {
-    const response = await fetch(url, {method, headers, body: data === undefined ? undefined : JSON.stringify(data)});
-    const result = await response.json();
-    if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Check the selected photos and training settings.');
-    return result;
-  }
+  const endpoint = `${personEndpoint()}/lora`;
+  let studioURL, minPhotos, canonicalStill, jobs = new Map(), timer, version = 0, busy = false;
 
   const selected = () => [...photoList.querySelectorAll('input:checked')].map(input => input.value);
   const hasActive = () => [...jobs.values()].some(job => active.has(job.status));
@@ -35,7 +28,8 @@
   function drawJob(job) {
     const message = `${job.base_model} · ${job.trigger} · ${job.status} · ${job.step ?? 0}/${job.steps} saved steps`;
     status.textContent = job.error ? `${message}. ${job.error}` : message;
-    retry.hidden = !job.dataset || job.step !== 0 || !['stopped', 'error'].includes(job.status);
+    retry.hidden = job.status !== 'unconfirmed' && (!job.dataset || job.step !== 0 || !['stopped', 'error'].includes(job.status));
+    discard.hidden = job.status !== 'unconfirmed';
     collect.hidden = job.status !== 'completed';
     download.hidden = job.status !== 'saved';
     studioLink.hidden = !studioURL;
@@ -72,6 +66,7 @@
     if (check === version && hasActive()) timer = setTimeout(checkJob, 4000);
   }
 
+  document.addEventListener('character-selected', ({detail: person}) => { canonicalStill = person.canonical_still; });
   byId('open-training').addEventListener('click', async () => {
     dialog.showModal();
     notice.textContent = 'Loading training photos…';
@@ -86,7 +81,7 @@
         image.loading = 'lazy';
         const choice = node('input');
         choice.type = 'checkbox';
-        choice.checked = chosen.size ? chosen.has(photo.id) : photo.label === 'Canonical';
+        choice.checked = chosen.size ? chosen.has(photo.id) : photo.id === canonicalStill;
         choice.value = photo.id;
         const caption = node('span');
         caption.append(choice, ` ${photo.label}`);
@@ -120,8 +115,8 @@
     updateStart();
     notice.textContent = 'Copying the selected images to Imagination Studio…';
     try {
-      const job = await api(endpoint, 'POST', {photos: selected(), trigger: form.elements.trigger.value.trim(),
-        steps: Number(form.elements.steps.value), size: form.elements.size.value});
+      const job = await api(endpoint, {method: 'POST', body: {photos: selected(), trigger: form.elements.trigger.value.trim(),
+        steps: Number(form.elements.steps.value), size: form.elements.size.value}});
       jobs = new Map([[job.id, job], ...jobs]);
       notice.textContent = job.status === 'unconfirmed' ? 'Submission was not confirmed. Check Imagination Studio before retrying.' : 'Training queued in Imagination Studio.';
       drawJobs(job.id);
@@ -131,16 +126,30 @@
 
   retry.addEventListener('click', async () => {
     const id = picker.value;
-    busy = retry.disabled = true;
+    busy = retry.disabled = discard.disabled = true;
     updateStart();
     notice.textContent = 'Retrying from the existing Studio dataset…';
     try {
-      const job = await api(`${endpoint}/${id}/retry`, 'POST');
+      const job = await api(`${endpoint}/${id}/retry`, {method: 'POST'});
       jobs.set(id, job);
       notice.textContent = job.status === 'unconfirmed' ? 'Retry was not confirmed. Check Imagination Studio.' : 'Training queued in Imagination Studio.';
       drawJobs(id);
     } catch (error) { notice.textContent = error.message; }
-    finally { busy = retry.disabled = false; updateStart(); }
+    finally { busy = retry.disabled = discard.disabled = false; updateStart(); }
+  });
+
+  discard.addEventListener('click', async () => {
+    const id = picker.value;
+    busy = discard.disabled = retry.disabled = true;
+    updateStart();
+    notice.textContent = 'Discarding the unconfirmed submission…';
+    try {
+      const job = await api(`${endpoint}/${id}/discard`, {method: 'POST'});
+      jobs.set(id, job);
+      notice.textContent = 'Unconfirmed submission discarded.';
+      drawJobs(id);
+    } catch (error) { notice.textContent = error.message; }
+    finally { busy = discard.disabled = retry.disabled = false; updateStart(); }
   });
 
   collect.addEventListener('click', async () => {
@@ -148,7 +157,7 @@
     collect.disabled = true;
     notice.textContent = 'Downloading the final H3 weights from Imagination Studio…';
     try {
-      const job = await api(`${endpoint}/${id}/collect`, 'POST');
+      const job = await api(`${endpoint}/${id}/collect`, {method: 'POST'});
       jobs.set(id, job);
       if (picker.value === id) drawJob(job);
       notice.textContent = 'LoRA saved to this character’s training record.';

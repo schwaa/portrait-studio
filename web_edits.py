@@ -2,17 +2,18 @@
 
 import asyncio
 import hashlib
+import http.client
 import json
+import logging
 import secrets
 import shutil
 import tempfile
 import zipfile
 from contextlib import asynccontextmanager
-from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.background import BackgroundTask
@@ -22,15 +23,24 @@ from starlette.datastructures import UploadFile
 from batch_preparation import batch_routes
 from character_profiles import Profile, edit_root
 from comfy_edits import ComfyEditor
-from local_store import write_atomic
-from person_package import PackageError, read_person
-from photo_defaults import forget_preferred_look, preferred_photo
+from http_guards import person_reader, require_marker
+from local_store import metadata_lock, write_atomic
+from looks import saved_look
+from media import IMAGE_TYPES
+from photo_defaults import forget_preferred_look, photo_path, preferred_photo
+from provider_http import TRANSPORT_ERRORS, StudioEditError
 from reference_sets import save_generated_sheet
 from slate_cast import casting_routes
-from studio_edits import IMAGE_TYPES, LABEL, MODEL, TRANSPORT_ERRORS, StudioEditError
+from studio_edits import LABEL, MODEL
 from thumbnails import thumbnail_response
 from video_frames import video_frame_routes
 from workflow_settings import preset_records, read_endpoint
+
+LOG = logging.getLogger(__name__)
+EDIT_MARKER = require_marker('Use the Portrait Studio page to change edits.')
+POLL_ERROR = 'Could not check or retrieve the renderer output. Try again shortly.'
+LOCAL_SAVE = 'Could not save the image on this computer.'
+NO_IMAGE = 'The renderer finished without an image from the selected output.'
 
 SPECIAL_WORKFLOWS = {'sheet': 'Generate Krea2 sheet', 'upscale': 'Upscale photo'}
 
@@ -104,180 +114,97 @@ def outfit_suffix(image):
     raise HTTPException(400, 'Choose a PNG, JPEG, or WebP outfit image.')
 
 
-def edit_routes(library, editor, vision):
-    root = edit_root(library)
-    origin = hashlib.sha256(editor.config.url.encode()).hexdigest()
-    lock = vision.metadata_lock
-    pending = set()
+class EditService:
+    def __init__(self, library, editor, vision):
+        self.library = library
+        self.editor = editor
+        self.vision = vision
+        self.root = edit_root(library)
+        self.lock = metadata_lock
+        self.pending = set()
+        self.person = person_reader(library)
+        self.router = self._routes()
 
-    async def collect_pending():
+    async def collect_pending(self):
         while True:
-            await run_in_threadpool(collect)
+            await run_in_threadpool(self.collect)
             await asyncio.sleep(2)
 
-    @asynccontextmanager
-    async def lifespan(_app):
-        for record in root.glob('*/*/job.json'):
-            job = read(record.parent)
-            if collect_in_background(job) and job['status'] in ACTIVE:
-                pending.add((record.parent.parent.name, UUID(record.parent.name)))
-        task = asyncio.create_task(collect_pending())
-        try:
-            yield
-        finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+    def scan_pending(self):
+        for record in self.root.glob('*/*/job.json'):
+            try:
+                job = self.read(record.parent)
+                if collect_in_background(job) and job['status'] in ACTIVE:
+                    self.pending.add((record.parent.parent.name, UUID(record.parent.name)))
+            except Exception:
+                LOG.exception('Skipping unreadable edit job %s', record)
 
-    def collect():
-        with lock:
-            jobs = tuple(pending)
+    def collect(self):
+        with self.lock:
+            jobs = tuple(self.pending)
         for person_id, job_id in jobs:
             try:
-                job = refresh(person_id, job_id)
-            except (HTTPException, OSError):
-                # The job record may temporarily be unavailable; retain it for the next poll.
+                job = self.refresh(person_id, job_id)
+            except HTTPException as error:
+                if error.status_code == 404:
+                    with self.lock:
+                        self.pending.discard((person_id, job_id))
+                    continue
+                LOG.exception('Could not collect edit %s/%s', person_id, job_id)
+                continue
+            except Exception:
+                LOG.exception('Could not collect edit %s/%s', person_id, job_id)
                 continue
             if job['status'] not in ACTIVE:
-                with lock:
-                    pending.discard((person_id, job_id))
+                with self.lock:
+                    self.pending.discard((person_id, job_id))
 
-    router = APIRouter(prefix='/api/people/{person_id}/edits', lifespan=lifespan)
-
-    def person(person_id):
-        try:
-            return read_person(person_id, library)
-        except PackageError as error:
-            raise HTTPException(404, 'Character not available.') from error
-
-    def require_marker(request):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use the Portrait Studio page to change edits.')
-
-    def read(folder):
+    def read(self, folder):
         try:
             return json.loads((folder / 'job.json').read_bytes())
         except FileNotFoundError as error:
             raise HTTPException(404, 'Edit not found.') from error
 
-    def update(folder, job, **fields):
+    def update(self, folder, job, **fields):
         job = job | fields
         write_atomic(folder / 'job.json', json.dumps(job).encode())
         return job
 
-    def public(job):
+    def public(self, job):
         result = {key: value for key, value in job.items() if key not in {'origin', 'output', 'reference_digest'}}
         result['saved'] = bool(job.get('name'))
         if result['status'] == 'submitting':
             result.update(status='unknown', error='Submission has not been confirmed. Do not retry it as a new render.')
         return result
 
-    def registered_workflows():
-        return {f'comfy:{preset["revision"]}': preset for preset in preset_records(library)}
+    def registered_workflows(self):
+        return {f'comfy:{preset["revision"]}': preset for preset in preset_records(self.library)}
 
-    def choose_comfy():
-        return ComfyEditor(read_endpoint(library), editor.opener)
+    def provider_for(self, *, preset=None, expected_endpoint=None):
+        if preset is not None:
+            editor = ComfyEditor(read_endpoint(self.library), self.editor.opener)
+            if expected_endpoint is not None and editor.endpoint != expected_endpoint:
+                raise HTTPException(409, 'The ComfyUI endpoint changed after this batch was queued.')
+            return editor.provider(preset)
+        if expected_endpoint is not None:
+            raise HTTPException(409, 'The ComfyUI endpoint changed after this batch was queued.')
+        return self.editor.provider()
 
-    def provider_origin(comfy):
-        return hashlib.sha256(comfy.endpoint.encode()).hexdigest() if comfy else origin
+    def provider_for_job(self, job):
+        if job.get('backend') == 'comfyui':
+            editor = ComfyEditor(read_endpoint(self.library), self.editor.opener)
+            return editor.provider(output_node=job.get('output_node'))
+        return self.editor.provider()
 
-    @router.get('')
-    def list_edits(person_id: str):
-        person(person_id)
-        entries = sorted((root / person_id).glob('*/job.json'), key=lambda path: path.stat().st_mtime_ns, reverse=True)
-        workflows = WORKFLOWS.copy() if editor.config.url else {}
-        inputs = {}
-        special = {kind: {} for kind in SPECIAL_WORKFLOWS}
-        if read_endpoint(library):
-            for key, preset in registered_workflows().items():
-                if preset['kind'] in special:
-                    special[preset['kind']][key] = preset['name']
-                    continue
-                bindings = preset['bindings']
-                workflows[key] = preset['name'] + ' · ComfyUI'
-                inputs[key] = {'reference': bool(bindings.get('outfit')), 'modifier': bool(bindings.get('prompt')),
-                               'seed': bool(bindings.get('seed')), 'kind': preset['kind']}
-        return {'enabled': bool(workflows), 'model': LABEL, 'workflows': workflows, 'workflow_inputs': inputs,
-                **{f'{kind}_workflows': options for kind, options in special.items()},
-                'jobs': [public(read(entry.parent)) for entry in entries]}
+    def resolve_photo(self, person_id, still):
+        manifest = self.person(person_id)
+        path = photo_path(self.library, manifest, still)
+        if path is None:
+            raise HTTPException(400, 'Choose a saved look.' if str(still).startswith('look:') else 'Choose a reference still.')
+        return path
 
-    @router.post('', status_code=202)
-    def submit(person_id: str, edit: EditInput, request: Request):
-        require_marker(request)
-        if edit.workflow == REFERENCE_WORKFLOW:
-            raise HTTPException(400, 'Attach an outfit reference image for this workflow.')
-        return submit_edit(person_id, edit)
-
-    @router.post('/generate-sheet', status_code=202)
-    def generate_sheet(person_id: str, sheet: GenerateSheet, request: Request):
-        require_marker(request)
-        manifest = person(person_id)
-        photo, _ = preferred_photo(library, manifest)
-        return submit_edit(person_id, EditInput(id=sheet.id, still=photo, workflow=sheet.workflow, auto_add=True),
-                           purpose='sheet')
-
-    @router.post('/upscale', status_code=202)
-    def upscale(person_id: str, photo: UpscalePhoto, request: Request):
-        require_marker(request)
-        return submit_edit(person_id, EditInput(id=photo.id, still=photo.still, workflow=photo.workflow),
-                           purpose='upscale')
-
-
-    @router.post('/reference', status_code=202)
-    async def submit_reference(person_id: str, request: Request):
-        require_marker(request)
-        if request.headers.get('content-type', '').split(';', 1)[0].lower() == 'application/json':
-            try:
-                body = GalleryReference.model_validate_json(await request.body())
-            except ValidationError as error:
-                raise HTTPException(400, 'Choose one outfit photo from the gallery.') from error
-            edit = EditInput(**body.model_dump(exclude={'gallery'}), prompt=REFERENCE_PROMPT)
-            return await run_in_threadpool(submit_gallery, person_id, edit, body.gallery)
-        if request.headers.get('content-type', '').split(';', 1)[0].lower() != 'multipart/form-data':
-            raise HTTPException(415, 'Send the outfit image as a multipart upload.')
-        async with request.form(max_files=1, max_fields=5, max_part_size=4096) as form:
-            upload = form.get('outfit')
-            if not isinstance(upload, UploadFile):
-                raise HTTPException(400, 'Choose an outfit reference image.')
-            if upload.size is not None and upload.size > MAX_OUTFIT_BYTES:
-                raise HTTPException(413, 'Outfit reference images are limited to 16 MiB.')
-            image = await upload.read(MAX_OUTFIT_BYTES + 1)
-            if len(image) > MAX_OUTFIT_BYTES:
-                raise HTTPException(413, 'Outfit reference images are limited to 16 MiB.')
-            suffix = outfit_suffix(image)
-            try:
-                edit = EditInput(id=form.get('id'), still=form.get('still'), modifier=form.get('modifier', ''),
-                                 auto_add=form.get('auto_add', False),
-                                 workflow=form.get('workflow', REFERENCE_WORKFLOW), prompt=REFERENCE_PROMPT)
-            except ValidationError as error:
-                raise HTTPException(400, 'Choose a source still and use a modifier of at most 1,000 characters.') from error
-        return await run_in_threadpool(submit_edit, person_id, edit, (suffix, image))
-
-    def submit_gallery(person_id, edit, gallery):
-        source = resolve_photo(gallery.person_id, gallery.photo)
-        with source.open('rb') as image_file:
-            image = image_file.read(MAX_OUTFIT_BYTES + 1)
-        if len(image) > MAX_OUTFIT_BYTES:
-            raise HTTPException(413, 'Outfit reference images are limited to 16 MiB.')
-        return submit_edit(person_id, edit, (outfit_suffix(image), image))
-
-    def resolve_photo(person_id, still):
-        manifest = person(person_id)
-        if still in manifest['stills']:
-            return library / person_id / still
-        if still.startswith('look:'):
-            try:
-                look_id = UUID(still.removeprefix('look:')).hex
-            except ValueError as error:
-                raise HTTPException(400, 'Choose a saved look.') from error
-            look_folder = root / person_id / look_id
-            look = read(look_folder)
-            if look['status'] != 'done' or not look.get('name'):
-                raise HTTPException(400, 'Choose a saved look.')
-            return look_folder / look['output']
-        raise HTTPException(400, 'Choose a reference still.')
-
-    def submit_edit(person_id, edit, reference=None, *, expected_endpoint=None, purpose=None):
-        preset = registered_workflows().get(edit.workflow) if edit.workflow.startswith('comfy:') else None
+    def submit_edit(self, person_id, edit, reference=None, *, expected_endpoint=None, purpose=None):
+        preset = self.registered_workflows().get(edit.workflow) if edit.workflow.startswith('comfy:') else None
         if not preset and edit.workflow not in WORKFLOWS:
             raise HTTPException(400, 'Choose an available workflow.')
         kind = preset['kind'] if preset else None
@@ -285,9 +212,7 @@ def edit_routes(library, editor, vision):
             raise HTTPException(400, f'Choose a workflow for {SPECIAL_WORKFLOWS[purpose]}.')
         if purpose is None and kind in SPECIAL_WORKFLOWS:
             raise HTTPException(400, f'Use {SPECIAL_WORKFLOWS[kind]} for this workflow.')
-        comfy = choose_comfy() if preset else None
-        if expected_endpoint is not None and (comfy is None or comfy.endpoint != expected_endpoint):
-            raise HTTPException(409, 'The ComfyUI endpoint changed after this batch was queued.')
+        provider = self.provider_for(preset=preset, expected_endpoint=expected_endpoint)
         bindings = preset['bindings'] if preset else {}
         needs_reference = bool(bindings.get('outfit')) if preset else edit.workflow == REFERENCE_WORKFLOW
         if needs_reference != (reference is not None):
@@ -297,8 +222,8 @@ def edit_routes(library, editor, vision):
             raise HTTPException(400, 'This workflow does not expose a prompt modifier.')
         if not preset and not edit.prompt.strip():
             raise HTTPException(400, 'Enter an edit instruction or outfit description.')
-        source = resolve_photo(person_id, edit.still)
-        folder = root / person_id / edit.id.hex
+        source = self.resolve_photo(person_id, edit.still)
+        folder = self.root / person_id / edit.id.hex
         prompt = edit.prompt.strip()
         if edit.workflow == 'qwen-outfit':
             outfit = prompt.rstrip('.')
@@ -308,248 +233,403 @@ def edit_routes(library, editor, vision):
         if preset:
             prompt = edit.modifier.strip()
         reference_digest = hashlib.sha256(reference[1]).hexdigest() if reference else None
-        with lock:
+        with self.lock:
             try:
                 folder.mkdir(parents=True)
             except FileExistsError:
-                job = read(folder)
-                if (job['still'] != edit.still or job['prompt'] != prompt
-                        or job.get('workflow', 'qwen-edit') != edit.workflow
-                        or job.get('auto_add', False) != edit.auto_add
-                        or job.get('reference_digest') != reference_digest):
-                    raise HTTPException(409, 'This request ID already belongs to another edit.') from None
-                return public(job)
-            job = update(folder, {}, id=edit.id.hex, still=edit.still, prompt=prompt,
-                         seed=secrets.randbits(48) if not preset or bindings.get('seed') else None,
-                         backend='comfyui' if preset else 'imagination-studio',
-                         model=preset['name'] if preset else MODEL,
-                         origin=provider_origin(comfy), status='submitting', workflow=edit.workflow,
-                         auto_add=edit.auto_add, output_node=bindings.get('output'), look_kind=preset['kind'] if preset else None,
-                         **({'reference_digest': reference_digest} if reference else {}))
+                try:
+                    job = self.read(folder)
+                except HTTPException as error:
+                    if error.status_code != 404:
+                        raise
+                    shutil.rmtree(folder, ignore_errors=True)
+                    folder.mkdir(parents=True)
+                    job = None
+                else:
+                    if (job['still'] != edit.still or job['prompt'] != prompt
+                            or job.get('workflow', 'qwen-edit') != edit.workflow
+                            or job.get('auto_add', False) != edit.auto_add
+                            or job.get('reference_digest') != reference_digest):
+                        raise HTTPException(409, 'This request ID already belongs to another edit.') from None
+                    return self.public(job)
+            try:
+                job = self.update(folder, {}, id=edit.id.hex, still=edit.still, prompt=prompt,
+                                  seed=secrets.randbits(48) if not preset or bindings.get('seed') else None,
+                                  backend='comfyui' if preset else 'imagination-studio',
+                                  model=preset['name'] if preset else MODEL,
+                                  origin=provider.origin, status='submitting', workflow=edit.workflow,
+                                  auto_add=edit.auto_add, output_node=bindings.get('output'),
+                                  look_kind=preset['kind'] if preset else None,
+                                  **({'reference_digest': reference_digest} if reference else {}))
+            except OSError:
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
+
+        def fail_submitting(detail):
+            with self.lock:
+                latest = self.read(folder)
+                if latest['status'] == 'submitting':
+                    latest = self.update(folder, latest, status='failed', error=detail)
+                return self.public(latest)
+
         try:
-            if comfy:
-                graph = comfy.prepare(source, reference, preset, prompt, job['seed'])
-            else:
-                uploaded, references = editor.prepare(source, reference)
+            prepared = provider.prepare(source, reference, prompt, job['seed'])
         except TRANSPORT_ERRORS as error:
             detail = str(error) if isinstance(error, StudioEditError) else 'Could not upload the selected photos to the renderer.'
-            return public(update(folder, job, status='failed', error=detail))
+            return fail_submitting(detail)
 
         def finish_submission(**fields):
-            with lock:
-                latest = read(folder)
+            with self.lock:
+                latest = self.read(folder)
                 if latest['status'] == 'submitting':
-                    latest = update(folder, latest, **fields)
+                    latest = self.update(folder, latest, **fields)
                 if collect_in_background(latest) and latest['status'] in ACTIVE:
-                    pending.add((person_id, edit.id))
-                return public(latest)
+                    self.pending.add((person_id, edit.id))
+                return self.public(latest)
+
         try:
-            upstream_id = (comfy.submit(graph, edit.id.hex) if comfy
-                           else editor.submit(uploaded, references, prompt, job['seed'], edit.id.hex))
+            upstream_id = provider.submit(prepared, prompt, job['seed'], edit.id.hex)
         except HTTPError as error:
-            if 400 <= error.code < 500:
-                renderer = 'ComfyUI' if comfy else 'Studio'
-                detail = f'{renderer} rejected the edit (HTTP {error.code}).'
-                if comfy:
-                    try:
-                        with error:
-                            rejection = json.loads(error.read(65536))
-                        if isinstance(rejection, dict):
-                            message = rejection.get('error')
-                            if isinstance(message, dict) and message.get('message'):
-                                detail += ' ' + str(message['message'])[:500]
-                    except (ValueError, OSError):
-                        pass
-                return finish_submission(status='failed', error=detail)
-            return finish_submission(status='unknown', error='The renderer did not confirm submission. Check its queue before trying again.')
+            try:
+                if 400 <= error.code < 500:
+                    return finish_submission(status='failed', error=provider.submit_error(error))
+                return finish_submission(status='unknown', error='The renderer did not confirm submission. Check its queue before trying again.')
+            finally:
+                error.close()
         except TRANSPORT_ERRORS:
             return finish_submission(status='unknown', error='The renderer did not confirm submission. Check its queue before trying again.')
         return finish_submission(status='queued', upstream_id=upstream_id)
 
-    @router.get('/{job_id}')
-    def poll(person_id: str, job_id: UUID):
-        person(person_id)
-        stored = read(root / person_id / job_id.hex)
-        if collect_in_background(stored) and stored['status'] in ACTIVE:
-            return public(stored)
-        return refresh(person_id, job_id)
-
-    def refresh(person_id, job_id):
-        folder = root / person_id / job_id.hex
-        with lock:
-            job = read(folder)
+    def refresh(self, person_id, job_id):
+        folder = self.root / person_id / job_id.hex
+        with self.lock:
+            job = self.read(folder)
             if job['status'] not in ACTIVE and job['status'] not in {'unknown', 'submitting'}:
-                return public(job)
-            comfy = choose_comfy() if job['backend'] == 'comfyui' else None
-            if job['origin'] != provider_origin(comfy):
-                return public(job) | {'poll_error': 'Restore the original renderer endpoint to check this edit.'}
-            try:
-                if job['status'] not in ACTIVE:
-                    upstream_id = (comfy or editor).find_job(job['id'])
-                    if upstream_id is None:
-                        return public(job) | {'poll_error': 'No matching renderer job is visible yet.'}
-                    job = update(folder, job, status='queued', upstream_id=upstream_id, error=None)
-                    if collect_in_background(job):
-                        pending.add((person_id, job_id))
-                upstream = comfy.job(job['upstream_id'], job['output_node']) if comfy else editor.job(job['upstream_id'])
-                status = upstream.get('status')
-                if status == 'done':
-                    outputs = upstream.get('outputs')
-                    result = None
-                    if isinstance(outputs, list):
-                        if comfy:
-                            result = comfy.output(outputs)
-                        else:
-                            image = next((path for path in outputs if isinstance(path, str)
-                                          and Path(path).suffix.lower() in IMAGE_TYPES), None)
-                            result = editor.output(image) if image else None
-                    if result is None:
-                        return public(update(folder, job, status='failed', error='The renderer finished without an image from the selected output.'))
-                    suffix, data = result
-                    if job.get('look_kind') == 'sheet':
-                        try:
-                            reference_set = save_generated_sheet(library, person_id, job_id, data)
-                        except HTTPException as error:
-                            return public(update(folder, job, status='failed', error=str(error.detail)))
-                        return public(update(folder, job, status='done', reference_set=reference_set['id']))
-                    filename = 'look' + suffix
-                    write_atomic(folder / filename, data)
-                    fields = {}
-                    if job.get('auto_add'):
-                        appearance = job['workflow'] == 'qwen-edit' or job.get('look_kind') == 'appearance'
-                        label = 'Appearance edit' if appearance else 'Outfit swap'
-                        fields = {'name': f'{label} · {job_id.hex[:6]}', 'profile': Profile().model_dump()}
-                    job = update(folder, job, status='done', output=filename, **fields)
-                    if fields:
-                        vision.enqueue_look(person_id, job_id.hex)
-                elif status in {'failed', 'error', 'cancelled', 'canceled'}:
-                    job = update(folder, job, status='failed', error=str(upstream.get('error') or status)[:1000])
-                elif status in ACTIVE and status != job['status']:
-                    job = update(folder, job, status=status)
-                elif status not in ACTIVE:
-                    return public(job) | {'poll_error': 'Studio returned an unrecognized job status.'}
-            except TRANSPORT_ERRORS:
-                return public(job) | {'poll_error': 'Could not check or retrieve the renderer output. Try again shortly.'}
-            return public(job)
+                return self.public(job)
+            observed = job['status']
+        provider = self.provider_for_job(job)
+        if provider.origin != job['origin']:
+            return self.public(job) | {'poll_error': 'Restore the original renderer endpoint to check this edit.'}
 
-    def completed(person_id, job_id):
-        person(person_id)
-        folder = root / person_id / job_id.hex
-        job = read(folder)
+        def commit(**fields):
+            nonlocal job, observed
+            with self.lock:
+                latest = self.read(folder)
+                if latest['status'] != observed:
+                    return self.public(latest), False
+                job = self.update(folder, latest, **fields)
+                observed = job['status']
+                if collect_in_background(job) and job['status'] in ACTIVE:
+                    self.pending.add((person_id, job_id))
+                return self.public(job), True
+
+        try:
+            if observed not in ACTIVE:
+                found = provider.find_job(job['id'])
+                if found is None:
+                    return self.public(job) | {'poll_error': 'No matching renderer job is visible yet.'}
+                view, committed = commit(status='queued', upstream_id=found, error=None)
+                if not committed:
+                    return view
+            upstream = provider.job(job['upstream_id'])
+            status = upstream.get('status') if isinstance(upstream, dict) else None
+            if status == 'done':
+                return self._finish_output(person_id, job_id, folder, job, observed, provider, upstream)
+            if status in {'failed', 'error', 'cancelled', 'canceled'}:
+                view, _ = commit(status='failed', error=str(upstream.get('error') or status)[:1000])
+                return view
+            if status in ACTIVE and status != observed:
+                view, _ = commit(status=status)
+                return view
+            if status not in ACTIVE:
+                return self.public(job) | {'poll_error': 'Studio returned an unrecognized job status.'}
+            return self.public(job)
+        except StudioEditError as error:
+            view, _ = commit(status='failed', error=str(error))
+            return view
+        except HTTPError as error:
+            try:
+                if error.code >= 500:
+                    return self.public(job) | {'poll_error': POLL_ERROR}
+                message = ('The renderer no longer has this job.' if error.code == 404
+                           else f'The renderer rejected the status check (HTTP {error.code}).')
+                view, _ = commit(status='failed', error=message)
+                return view
+            finally:
+                error.close()
+        except (URLError, TimeoutError, ConnectionError, http.client.HTTPException, OSError):
+            return self.public(job) | {'poll_error': POLL_ERROR}
+
+    def _finish_output(self, person_id, job_id, folder, job, observed, provider, upstream):
+        result = provider.fetch(upstream.get('outputs'))
+        if result is None:
+            return self._commit_observed(folder, observed, status='failed', error=NO_IMAGE)
+        suffix, data = result
+        if job.get('look_kind') == 'sheet':
+            try:
+                reference_set = save_generated_sheet(self.library, person_id, job_id, data)
+            except HTTPException as error:
+                return self._commit_observed(folder, observed, status='failed', error=str(error.detail))
+            except OSError:
+                return self._fail_local(folder, job, observed)
+            return self._commit_observed(folder, observed, status='done', reference_set=reference_set['id'])
+        filename = 'look' + suffix
+        try:
+            write_atomic(folder / filename, data)
+        except OSError:
+            return self._fail_local(folder, job, observed)
+        fields = {}
+        if job.get('auto_add'):
+            appearance = job['workflow'] == 'qwen-edit' or job.get('look_kind') == 'appearance'
+            label = 'Appearance edit' if appearance else 'Outfit swap'
+            fields = {'name': f'{label} · {job_id.hex[:6]}', 'profile': Profile().model_dump()}
+        with self.lock:
+            latest = self.read(folder)
+            if latest['status'] != observed:
+                return self.public(latest)
+            saved = self.update(folder, latest, status='done', output=filename, **fields)
+            if fields:
+                self.vision.enqueue_look(person_id, job_id.hex)
+            return self.public(saved)
+
+    def _commit_observed(self, folder, observed, **fields):
+        with self.lock:
+            latest = self.read(folder)
+            if latest['status'] != observed:
+                return self.public(latest)
+            return self.public(self.update(folder, latest, **fields))
+
+    def _fail_local(self, folder, job, observed):
+        try:
+            return self._commit_observed(folder, observed, status='failed', error=LOCAL_SAVE)
+        except OSError:
+            return self.public(job | {'status': 'failed', 'error': LOCAL_SAVE})
+
+    def completed(self, person_id, job_id):
+        self.person(person_id)
+        folder = self.root / person_id / job_id.hex
+        job = self.read(folder)
         if job.get('reference_set'):
             raise HTTPException(409, 'Open the completed sheet under Reference sets.')
         if job['status'] != 'done':
             raise HTTPException(409, 'The edit is not ready.')
         return folder, job
 
-    @router.get('/{job_id}/preview')
-    def preview(person_id: str, job_id: UUID):
-        folder, job = completed(person_id, job_id)
-        path = folder / job['output']
-        return FileResponse(path, media_type=IMAGE_TYPES[path.suffix])
-
-    @router.get('/{job_id}/thumbnail')
-    def thumbnail(person_id: str, job_id: UUID):
-        folder, job = completed(person_id, job_id)
-        if not job.get('name'):
-            raise HTTPException(404, 'Look not available.')
-        return thumbnail_response(folder / job['output'])
-
-    @router.post('/{job_id}/save')
-    def save(person_id: str, job_id: UUID, look: LookInput, request: Request):
-        require_marker(request)
-        if not look.name.strip():
-            raise HTTPException(400, 'Enter a look name.')
-        with lock:
-            folder, job = completed(person_id, job_id)
-            if not job.get('name'):
-                profile = (look.profile or Profile()).model_dump()
-                job = update(folder, job, name=look.name.strip(), profile=profile)
-                if look.profile is not None:
-                    vision.manual(person_id, job_id.hex, look.profile.model_fields_set)
-                vision.enqueue_look(person_id, job_id.hex)
-            return public(job)
-
-    def save_video_frame(person_id, name, image):
+    def save_video_frame(self, person_id, name, image):
         ident = uuid4().hex
-        folder = root / person_id / ident
+        folder = self.root / person_id / ident
         job = {'id': ident, 'status': 'done', 'name': name, 'output': 'look.png',
                'workflow': 'video-frame', 'profile': Profile().model_dump()}
-        with lock:
+        with self.lock:
             folder.mkdir(parents=True, exist_ok=False)
             try:
                 write_atomic(folder / 'look.png', image)
-                update(folder, job)
+                self.update(folder, job)
             except OSError:
                 shutil.rmtree(folder, ignore_errors=True)
                 raise
-            vision.enqueue_look(person_id, ident)
-        return public(job)
+            self.vision.enqueue_look(person_id, ident)
+        return self.public(job)
 
-    @router.put('/{job_id}/profile')
-    def update_look_profile(person_id: str, job_id: UUID, profile: Profile, request: Request):
-        require_marker(request)
-        with lock:
-            folder, job = completed(person_id, job_id)
-            if not job.get('name'):
-                raise HTTPException(409, 'Save the edit as a look first.')
-            changes = profile.model_dump(exclude_unset=True)
-            vision.manual(person_id, job_id.hex, changes)
-            return public(update(folder, job, profile=(job.get('profile') or Profile().model_dump()) | changes))
+    def batch_submit(self, person_id, ident, still, workflow, modifier, expected_endpoint, *, sheet):
+        return self.submit_edit(person_id, EditInput(id=UUID(ident), still=still, workflow=workflow,
+                                                     modifier=modifier, auto_add=True),
+                                expected_endpoint=expected_endpoint, purpose='sheet' if sheet else None)
 
-    @router.delete('/{job_id}', status_code=204, response_class=Response)
-    def delete_render(person_id: str, job_id: UUID, request: Request):
-        require_marker(request)
-        with lock:
-            folder, job = completed(person_id, job_id)
-            if not job.get('name'):
-                raise HTTPException(409, 'Only a saved alternate can be deleted here.')
-            try:
-                shutil.rmtree(folder)
-            except OSError as error:
-                raise HTTPException(500, 'Could not delete the local render.') from error
-            vision.remove_look(person_id, job_id.hex)
-            forget_preferred_look(library, person_id, job_id.hex)
-        return Response(status_code=204)
-
-
-    @router.get('/{job_id}/download')
-    def download(person_id: str, job_id: UUID):
-        folder, job = completed(person_id, job_id)
-        if not job.get('name'):
-            raise HTTPException(409, 'Save the edit as a look before downloading it.')
-        still = 'stills/' + job['output']
-        manifest = person(person_id) | {'canonical_still': still, 'stills': [still]}
-        archive = tempfile.TemporaryFile(dir=folder)
+    def batch_progress(self, person_id, ident):
         try:
-            with zipfile.ZipFile(archive, 'w') as output:
-                output.writestr('person.json', json.dumps(manifest, ensure_ascii=False))
-                output.write(folder / job['output'], arcname=still)
-            archive.seek(0)
-        except BaseException:
-            archive.close()
-            raise
-        return StreamingResponse(iter(lambda: archive.read(65536), b''), media_type='application/zip',
-                                 headers={'Content-Disposition': f'attachment; filename="{person_id}-{job_id.hex[:8]}.zip"'},
-                                 background=BackgroundTask(archive.close))
-
-    routes = APIRouter()
-    routes.include_router(router)
-    routes.include_router(casting_routes(person, resolve_photo, editor))
-    routes.include_router(video_frame_routes(library, person, require_marker, save_video_frame))
-
-    def batch_submit(person_id, ident, still, workflow, modifier, expected_endpoint, *, sheet):
-        return submit_edit(person_id, EditInput(id=UUID(ident), still=still, workflow=workflow,
-                                                modifier=modifier, auto_add=True), expected_endpoint=expected_endpoint,
-                           purpose='sheet' if sheet else None)
-
-    def batch_progress(person_id, ident):
-        try:
-            return public(read(root / person_id / ident))
+            stored = self.read(self.root / person_id / ident)
         except HTTPException as error:
             if error.status_code != 404:
                 raise
             return None
+        if stored['status'] in {'unknown', 'submitting'}:
+            return self.refresh(person_id, UUID(ident))
+        return self.public(stored)
 
-    routes.include_router(batch_routes(library, person, registered_workflows, batch_submit, batch_progress))
-    return routes
+    def _routes(self):
+        service = self
+        router = APIRouter(prefix='/api/people/{person_id}/edits', lifespan=self._lifespan())
+
+        @router.get('')
+        def list_edits(person_id: str):
+            service.person(person_id)
+            entries = sorted((service.root / person_id).glob('*/job.json'), key=lambda path: path.stat().st_mtime_ns, reverse=True)
+            workflows = WORKFLOWS.copy() if service.editor.config.url else {}
+            inputs = {}
+            special = {kind: {} for kind in SPECIAL_WORKFLOWS}
+            if read_endpoint(service.library):
+                for key, preset in service.registered_workflows().items():
+                    if preset['kind'] in special:
+                        special[preset['kind']][key] = preset['name']
+                        continue
+                    bindings = preset['bindings']
+                    workflows[key] = preset['name'] + ' · ComfyUI'
+                    inputs[key] = {'reference': bool(bindings.get('outfit')), 'modifier': bool(bindings.get('prompt')),
+                                   'seed': bool(bindings.get('seed')), 'kind': preset['kind']}
+            return {'enabled': bool(workflows), 'model': LABEL, 'workflows': workflows, 'workflow_inputs': inputs,
+                    **{f'{kind}_workflows': options for kind, options in special.items()},
+                    'jobs': [service.public(service.read(entry.parent)) for entry in entries]}
+
+        @router.post('', status_code=202, dependencies=[Depends(EDIT_MARKER)])
+        def submit(person_id: str, edit: EditInput):
+            if edit.workflow == REFERENCE_WORKFLOW:
+                raise HTTPException(400, 'Attach an outfit reference image for this workflow.')
+            return service.submit_edit(person_id, edit)
+
+        @router.post('/generate-sheet', status_code=202, dependencies=[Depends(EDIT_MARKER)])
+        def generate_sheet(person_id: str, sheet: GenerateSheet):
+            manifest = service.person(person_id)
+            photo, _ = preferred_photo(service.library, manifest)
+            return service.submit_edit(person_id, EditInput(id=sheet.id, still=photo, workflow=sheet.workflow, auto_add=True),
+                                       purpose='sheet')
+
+        @router.post('/upscale', status_code=202, dependencies=[Depends(EDIT_MARKER)])
+        def upscale(person_id: str, photo: UpscalePhoto):
+            return service.submit_edit(person_id, EditInput(id=photo.id, still=photo.still, workflow=photo.workflow),
+                                       purpose='upscale')
+
+        @router.post('/reference', status_code=202)
+        async def submit_reference(person_id: str, request: Request):
+            EDIT_MARKER(request)
+            if request.headers.get('content-type', '').split(';', 1)[0].lower() == 'application/json':
+                try:
+                    body = GalleryReference.model_validate_json(await request.body())
+                except ValidationError as error:
+                    raise HTTPException(400, 'Choose one outfit photo from the gallery.') from error
+                edit = EditInput(**body.model_dump(exclude={'gallery'}), prompt=REFERENCE_PROMPT)
+                return await run_in_threadpool(service.submit_gallery, person_id, edit, body.gallery)
+            if request.headers.get('content-type', '').split(';', 1)[0].lower() != 'multipart/form-data':
+                raise HTTPException(415, 'Send the outfit image as a multipart upload.')
+            async with request.form(max_files=1, max_fields=5, max_part_size=4096) as form:
+                upload = form.get('outfit')
+                if not isinstance(upload, UploadFile):
+                    raise HTTPException(400, 'Choose an outfit reference image.')
+                if upload.size is not None and upload.size > MAX_OUTFIT_BYTES:
+                    raise HTTPException(413, 'Outfit reference images are limited to 16 MiB.')
+                image = await upload.read(MAX_OUTFIT_BYTES + 1)
+                if len(image) > MAX_OUTFIT_BYTES:
+                    raise HTTPException(413, 'Outfit reference images are limited to 16 MiB.')
+                suffix = outfit_suffix(image)
+                try:
+                    edit = EditInput(id=form.get('id'), still=form.get('still'), modifier=form.get('modifier', ''),
+                                     auto_add=form.get('auto_add', False),
+                                     workflow=form.get('workflow', REFERENCE_WORKFLOW), prompt=REFERENCE_PROMPT)
+                except ValidationError as error:
+                    raise HTTPException(400, 'Choose a source still and use a modifier of at most 1,000 characters.') from error
+            return await run_in_threadpool(service.submit_edit, person_id, edit, (suffix, image))
+
+        @router.get('/{job_id}')
+        def poll(person_id: str, job_id: UUID):
+            service.person(person_id)
+            stored = service.read(service.root / person_id / job_id.hex)
+            if collect_in_background(stored) and stored['status'] in ACTIVE:
+                return service.public(stored)
+            return service.refresh(person_id, job_id)
+
+        @router.get('/{job_id}/preview')
+        def preview(person_id: str, job_id: UUID):
+            folder, job = service.completed(person_id, job_id)
+            path = folder / job['output']
+            return FileResponse(path, media_type=IMAGE_TYPES[path.suffix])
+
+        @router.get('/{job_id}/thumbnail')
+        def thumbnail(person_id: str, job_id: UUID):
+            folder, job = service.completed(person_id, job_id)
+            if not saved_look(job):
+                raise HTTPException(404, 'Look not available.')
+            return thumbnail_response(folder / job['output'])
+
+        @router.post('/{job_id}/save', dependencies=[Depends(EDIT_MARKER)])
+        def save(person_id: str, job_id: UUID, look: LookInput):
+            if not look.name.strip():
+                raise HTTPException(400, 'Enter a look name.')
+            with service.lock:
+                folder, job = service.completed(person_id, job_id)
+                if not saved_look(job):
+                    profile = (look.profile or Profile()).model_dump()
+                    job = service.update(folder, job, name=look.name.strip(), profile=profile)
+                    if look.profile is not None:
+                        service.vision.manual(person_id, job_id.hex, look.profile.model_fields_set)
+                    service.vision.enqueue_look(person_id, job_id.hex)
+                return service.public(job)
+
+        @router.put('/{job_id}/profile', dependencies=[Depends(EDIT_MARKER)])
+        def update_look_profile(person_id: str, job_id: UUID, profile: Profile):
+            with service.lock:
+                folder, job = service.completed(person_id, job_id)
+                if not saved_look(job):
+                    raise HTTPException(409, 'Save the edit as a look first.')
+                changes = profile.model_dump(exclude_unset=True)
+                service.vision.manual(person_id, job_id.hex, changes)
+                return service.public(service.update(folder, job, profile=(job.get('profile') or Profile().model_dump()) | changes))
+
+        @router.delete('/{job_id}', status_code=204, response_class=Response, dependencies=[Depends(EDIT_MARKER)])
+        def delete_render(person_id: str, job_id: UUID):
+            with service.lock:
+                folder, job = service.completed(person_id, job_id)
+                if not saved_look(job):
+                    raise HTTPException(409, 'Only a saved alternate can be deleted here.')
+                try:
+                    shutil.rmtree(folder)
+                except OSError as error:
+                    raise HTTPException(500, 'Could not delete the local render.') from error
+                service.vision.remove_look(person_id, job_id.hex)
+                forget_preferred_look(service.library, person_id, job_id.hex)
+            return Response(status_code=204)
+
+        @router.get('/{job_id}/download')
+        def download(person_id: str, job_id: UUID):
+            folder, job = service.completed(person_id, job_id)
+            if not saved_look(job):
+                raise HTTPException(409, 'Save the edit as a look before downloading it.')
+            still = 'stills/' + job['output']
+            manifest = service.person(person_id) | {'canonical_still': still, 'stills': [still]}
+            archive = tempfile.TemporaryFile(dir=folder)  # noqa: SIM115 — closed after the response is sent
+            try:
+                with zipfile.ZipFile(archive, 'w') as output:
+                    output.writestr('person.json', json.dumps(manifest, ensure_ascii=False))
+                    output.write(folder / job['output'], arcname=still)
+                archive.seek(0)
+            except BaseException:
+                archive.close()
+                raise
+            return StreamingResponse(iter(lambda: archive.read(65536), b''), media_type='application/zip',
+                                     headers={'Content-Disposition': f'attachment; filename="{person_id}-{job_id.hex[:8]}.zip"'},
+                                     background=BackgroundTask(archive.close))
+
+        return router
+
+    def submit_gallery(self, person_id, edit, gallery):
+        source = self.resolve_photo(gallery.person_id, gallery.photo)
+        with source.open('rb') as image_file:
+            image = image_file.read(MAX_OUTFIT_BYTES + 1)
+        if len(image) > MAX_OUTFIT_BYTES:
+            raise HTTPException(413, 'Outfit reference images are limited to 16 MiB.')
+        return self.submit_edit(person_id, edit, (outfit_suffix(image), image))
+
+    def _lifespan(self):
+        service = self
+
+        @asynccontextmanager
+        async def lifespan(_app):
+            service.scan_pending()
+            task = asyncio.create_task(service.collect_pending())
+            try:
+                yield
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        return lifespan
+
+
+def edit_routes(library, editor, vision):
+    """Build the edit, casting, video-frame, and batch routers. create_app mounts each one."""
+    service = EditService(library, editor, vision)
+    return (
+        service.router,
+        casting_routes(service.person, service.resolve_photo, editor),
+        video_frame_routes(library, service.person, service.save_video_frame),
+        batch_routes(library, service.person, service.registered_workflows, service.batch_submit, service.batch_progress),
+    )

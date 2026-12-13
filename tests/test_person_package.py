@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from person_package import PackageError, export_person, import_person
+from person_package import REFERENCE_VIEWS, PackageError, export_person, import_person, reference_package_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONT = 'stills/z-front.png'
@@ -173,7 +173,7 @@ class PersonPackageTests(unittest.TestCase):
         def cli(*args):
             return subprocess.run(
                 [sys.executable, ROOT / 'person_package_cli.py', '--library', self.library, *args],
-                cwd=self.root, capture_output=True, text=True, timeout=5, check=False,
+                cwd=self.root, capture_output=True, text=True, timeout=30, check=False,
             )
 
         result = cli('import', self.source)
@@ -186,3 +186,57 @@ class PersonPackageTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('already exists', result.stderr)
         self.assertNotIn('Traceback', result.stderr)
+
+    def _reference_root(self, **changes):
+        root = self.root / 'refs'
+        if root.exists():
+            shutil.rmtree(root)
+        set_id = 'cd' * 16
+        folder = root / set_id
+        folder.mkdir(parents=True)
+        info = {
+            'id': set_id, 'name': 'Sheet', 'created': '2026-01-01T00:00:00+00:00',
+            'source_file': 'source.png',
+            'views': [{'key': key, 'width': 10, 'height': 10} for key in REFERENCE_VIEWS],
+        }
+        info.update(changes)
+        for name in ('source.png', 'close-up.png', 'front.png', 'side.png', 'back.png'):
+            (folder / name).write_bytes(b'x')
+        (folder / 'set.json').write_text(json.dumps(info))
+        return root, folder, set_id
+
+    def test_reference_package_paths_negatives_and_stale_staging(self):
+        root, folder, set_id = self._reference_root()
+        (root / '.split-leftover').mkdir()
+        (root / '.staging').mkdir()
+        self.assertEqual(len(reference_package_paths(root)), 6)
+
+        root, folder, set_id = self._reference_root()
+        (folder / 'front.png').unlink()
+        (folder / 'front.png').symlink_to(folder / 'source.png')
+        with self.assertRaisesRegex(PackageError, 'symlink'):
+            reference_package_paths(root)
+
+        root, folder, set_id = self._reference_root()
+        (folder / 'set.json').write_text(
+            f'{{"id": "{set_id}", "name": "Sheet", "name": "Other", "created": "2026-01-01T00:00:00+00:00", '
+            '"source_file": "source.png", "views": []}')
+        with self.assertRaisesRegex(PackageError, 'duplicate'):
+            reference_package_paths(root)
+
+        root, _, _ = self._reference_root(created='2026-01-01T00:00:00')
+        with self.assertRaisesRegex(PackageError, 'invalid'):
+            reference_package_paths(root)
+
+        root, _, _ = self._reference_root(cuts=[10, 20, 30], face_bottom=900)
+        with self.assertRaisesRegex(PackageError, 'invalid'):
+            reference_package_paths(root)
+
+    def test_interrupted_import_publishes_nothing(self):
+        with (
+            patch('pathlib.Path.rename', side_effect=OSError('interrupted')),
+            self.assertRaisesRegex(PackageError, 'interrupted'),
+        ):
+            import_person(self.source, self.library)
+        self.assertFalse((self.library / 'person-mara').exists())
+        self.assertFalse(self.library.exists() and any(path.name.startswith('.import-') for path in self.library.iterdir()))

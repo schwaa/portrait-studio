@@ -1,37 +1,25 @@
+import io
 import json
 import os
 import socket
 import tempfile
-import threading
 import unittest
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from portrait_studio import FILMS_PATH, KEY_VAR, create_app, load_connection
+from portrait_studio import FILMS_PATH, KEY_VAR, create_app, load_connection, main
+from tests.support import QuietHandler, serving
 
 FIXTURE_KEY = "synthetic-only-key"
-
-
-@contextmanager
-def serving(server):
-    with server:
-        thread = threading.Thread(target=server.serve_forever, args=(0.01,))
-        thread.start()
-        try:
-            yield server.server_port
-        finally:
-            server.shutdown()
-            thread.join()
 
 
 def fake_studio(*, films=(), require_key=True, redirect=""):
     seen = []
 
-    class Studio(BaseHTTPRequestHandler):
+    class Studio(QuietHandler):
         def do_GET(self):
             key = self.headers.get("X-Studio-Key")
             seen.append((self.path, key))
@@ -44,13 +32,7 @@ def fake_studio(*, films=(), require_key=True, redirect=""):
                 self.send_header("Location", redirect)
                 self.end_headers()
             else:
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps(films).encode())
-
-        def log_message(self, *args):
-            pass
+                self.send(films)
 
     return ThreadingHTTPServer(("127.0.0.1", 0), Studio), seen
 
@@ -121,9 +103,8 @@ class ConnectionTests(unittest.TestCase):
 
     def test_keyless_mode_does_not_try_key_when_studio_rejects_it(self):
         studio, seen = fake_studio()
-        with serving(studio) as studio_port:
-            with self.app(f"http://localhost:{studio_port}", FIXTURE_KEY, auth="none") as port:
-                self.assertEqual(request(port)[1], {"status": "key_required"})
+        with serving(studio) as studio_port, self.app(f"http://localhost:{studio_port}", FIXTURE_KEY, auth="none") as port:
+            self.assertEqual(request(port)[1], {"status": "key_required"})
         self.assertEqual(seen, [(FILMS_PATH, None)])
 
     def test_rejected_host_and_header_never_reach_studio(self):
@@ -158,3 +139,35 @@ class ConnectionTests(unittest.TestCase):
         studio, _ = fake_studio(films=[{"id": "film-1"}])
         with serving(studio) as studio_port, self.app(f"http://127.0.0.1:{studio_port}", FIXTURE_KEY) as port:
             self.assertEqual(request(port)[1], {"status": "unexpected_response", "upstream_status": 200})
+
+    def test_rejected_host_keeps_security_headers(self):
+        with self.app() as client:
+            response = client.get('/api/people', headers={'Host': 'example.test'})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.headers['x-content-type-options'], 'nosniff')
+        self.assertIn("frame-ancestors 'none'", response.headers['content-security-policy'])
+        self.assertEqual(response.headers['cache-control'], 'no-store')
+
+    def test_config_errors_keep_the_specific_reason(self):
+        self.config_path.write_text('[studio]\nurl = 1\n', encoding='utf-8')
+        with (
+            patch('sys.argv', ['portrait_studio', '--config', str(self.config_path)]),
+            patch('sys.stderr', new_callable=io.StringIO) as err,
+            self.assertRaises(SystemExit) as raised,
+        ):
+            main()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn('studio.url must be a string', err.getvalue())
+
+    def test_library_argument_is_resolved(self):
+        seen = {}
+
+        def capture(config, library, bind_host='127.0.0.1'):
+            seen['library'] = library
+            return create_app(config, library, bind_host=bind_host)
+
+        argv = ['portrait_studio', '--config', str(self.config_path), '--library', '.']
+        with patch('sys.argv', argv), patch('portrait_studio.uvicorn.run'), patch('portrait_studio.create_app', side_effect=capture):
+            main()
+        self.assertEqual(seen['library'], Path('.').resolve())
+        self.assertTrue(seen['library'].is_absolute())

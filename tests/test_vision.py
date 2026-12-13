@@ -2,27 +2,24 @@ import base64
 import io
 import json
 import tempfile
-import time
 import unittest
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Event
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
 from PIL import Image
 
 from person_package import import_person
-from portrait_studio import StudioConnection, create_app
-from test_connection import serving
+from portrait_studio import StudioConnection
+from tests.support import MARKER, QuietHandler, make_client, serving, temp_library, wait_until
 
-MARKER = {'X-Portrait-Studio': 'person-package'}
 SETTINGS = '/api/settings/vision'
 
 
 class VisionTests(unittest.TestCase):
     def setUp(self):
-        self.library = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'people'
+        self.library = temp_library(self)
         source = io.BytesIO()
         Image.new('RGB', (16, 12), '#c27d67').save(source, 'PNG')
         self.png = source.getvalue()
@@ -36,35 +33,26 @@ class VisionTests(unittest.TestCase):
         self.requests = []
         fixture = self
 
-        class Server(BaseHTTPRequestHandler):
-            def respond(self, status, result):
-                self.send_response(status)
-                self.send_header('Content-Type', 'application/json')
-                self.end_headers()
-                self.wfile.write(json.dumps(result).encode())
-
+        class Server(QuietHandler):
             def do_GET(self):
                 if self.path == '/api/edit/state':
-                    return self.respond(200, {'ready': True, 'models': [{'id': 'qwen'}]})
+                    return self.send({'ready': True, 'models': [{'id': 'qwen'}]})
                 if self.path == '/api/jobs/render':
-                    return self.respond(200, {'status': 'done', 'outputs': ['outputs/look.png']})
+                    return self.send({'status': 'done', 'outputs': ['outputs/look.png']})
                 if self.path == '/files/outputs/look.png':
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'image/png')
-                    self.end_headers()
-                    return self.wfile.write(fixture.look_png)
-                self.respond(200, {'data': [{'id': 'vision-fixture'}]})
+                    return self.send(fixture.look_png, mime='image/png')
+                self.send({'data': [{'id': 'vision-fixture'}]})
 
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers['Content-Length']))
                 if self.path == '/api/upload':
-                    return self.respond(200, {'path': 'uploads/source.png'})
+                    return self.send({'path': 'uploads/source.png'})
                 if self.path == '/api/jobs':
-                    return self.respond(200, {'id': 'render'})
+                    return self.send({'id': 'render'})
                 fixture.requests.append(json.loads(raw))
                 fixture.entered.set()
                 if fixture.offline:
-                    return self.respond(503, {})
+                    return self.send({}, 503)
                 fixture.continue_.wait(4)
                 content = {'description': 'A character with auburn hair and blue eyes.',
                            'traits': {'hair_color': 'auburn', 'eye_color': 'blue', 'height': '7 feet'}}
@@ -74,17 +62,14 @@ class VisionTests(unittest.TestCase):
                 if green > red:
                     content = {'description': 'A character with blonde hair.',
                                'traits': {'hair_color': 'blonde'}}
-                self.respond(200, {'choices': [{'message': {'content': json.dumps(content)}}]})
-
-            def log_message(self, *_):
-                pass
+                self.send({'choices': [{'message': {'content': json.dumps(content)}}]})
 
         port = self.enterContext(serving(ThreadingHTTPServer(('127.0.0.1', 0), Server)))
         self.settings = {'url': f'http://127.0.0.1:{port}/v1', 'model': 'vision-fixture'}
         self.studio = StudioConnection(f'http://127.0.0.1:{port}', auth='none')
 
     def app(self):
-        return TestClient(create_app(self.studio, self.library), base_url='http://localhost')
+        return make_client(self.studio, self.library)
 
     def create(self, client, name='Avery', description=''):
         response = client.post('/api/people/create', headers=MARKER,
@@ -94,13 +79,10 @@ class VisionTests(unittest.TestCase):
         return '/api/people/' + response.json()['id']
 
     def until(self, check):
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            value = check()
-            if value:
-                return value
-            time.sleep(.05)
-        self.fail('Background analysis did not reach the expected state')
+        value = wait_until(check, seconds=5, interval=0.05)
+        if not value:
+            self.fail('Background analysis did not reach the expected state')
+        return value
 
     def test_offline_queue_survives_restart_and_indexes_traits(self):
         self.offline = True

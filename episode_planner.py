@@ -5,11 +5,11 @@ from threading import Lock
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StringConstraints
 
-from local_store import write_atomic
-from person_package import PackageError, read_person
+from http_guards import person_reader, require_marker
+from local_store import sibling_root, write_atomic
 from photo_defaults import preferred_photo
 from reference_sets import load_reference_set, reference_pair
 from slate_cast import FilmID, SlateCaster
@@ -45,13 +45,11 @@ class Plan(NewShow, Revision):
 
 def planner_routes(library, studio):
     router = APIRouter(prefix='/api/shows')
-    root = library.with_name(library.name + '-shows')
+    root = sibling_root(library, 'shows')
     lock = Lock()
     caster = SlateCaster(studio)
-
-    def require_marker(request):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use the Portrait Studio episode planner.')
+    marker = require_marker('Use the Portrait Studio episode planner.')
+    person = person_reader(library, status=404, detail='A character in the plan is no longer available.')
 
     def load(show_id):
         try:
@@ -63,12 +61,6 @@ def planner_routes(library, studio):
         root.mkdir(parents=True, exist_ok=True)
         write_atomic(root / f"{show['id']}.json", json.dumps(show, ensure_ascii=False).encode())
         return show
-
-    def person(person_id):
-        try:
-            return read_person(person_id, library)
-        except PackageError as error:
-            raise HTTPException(400, f'A character in the plan is no longer available ({person_id}).') from error
 
     def require_revision(show, revision):
         if show['revision'] != revision:
@@ -86,14 +78,12 @@ def planner_routes(library, studio):
         items = [json.loads(path.read_bytes()) for path in root.glob('*.json')]
         return sorted(items, key=lambda show: (show['name'].casefold(), show['id']))
 
-    @router.post('', status_code=201)
-    def create_show(form: NewShow, request: Request):
-        require_marker(request)
+    @router.post('', status_code=201, dependencies=[Depends(marker)])
+    def create_show(form: NewShow):
         return save({'id': uuid4().hex, 'name': form.name, 'revision': 1, 'recurring': [], 'episodes': []})
 
-    @router.put('/{show_id}')
-    def update_show(show_id: UUID, plan: Plan, request: Request):
-        require_marker(request)
+    @router.put('/{show_id}', dependencies=[Depends(marker)])
+    def update_show(show_id: UUID, plan: Plan):
         films = set()
         recurring = set(plan.recurring)
         members = recurring.copy()
@@ -128,9 +118,8 @@ def planner_routes(library, studio):
                 row['reference'], _ = reference_pair(library, manifest['id'], UUID(choice['set_id']), choice['mode'])
         return result | {'revision': show['revision']}
 
-    @router.post('/{show_id}/episodes/{film_id}/send')
-    def send(show_id: UUID, film_id: FilmID, form: Revision, request: Request):
-        require_marker(request)
+    @router.post('/{show_id}/episodes/{film_id}/send', dependencies=[Depends(marker)])
+    def send(show_id: UUID, film_id: FilmID, form: Revision):
         show = load(show_id)
         require_revision(show, form.revision)
         people = []

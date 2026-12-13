@@ -1,6 +1,5 @@
 'use strict';
 
-const byId = id => document.getElementById(id);
 const showPicker = byId('show-picker');
 const episodePicker = byId('episode-picker');
 const linkFilm = byId('link-film');
@@ -15,18 +14,6 @@ let filmId = '';
 let dirty = false;
 let busy = false;
 let previewRevision;
-
-async function api(path, method = 'GET', body) {
-  const options = {method};
-  if (body !== undefined) {
-    options.headers = {'Content-Type': 'application/json', 'X-Portrait-Studio': 'person-package'};
-    options.body = JSON.stringify(body);
-  }
-  const response = await fetch(path, options);
-  const result = await response.json();
-  if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Check the plan inputs and try again.');
-  return result;
-}
 
 function episode() { return draft?.episodes.find(item => item.film_id === filmId); }
 function endpoint() { return `/api/shows/${draft.id}/episodes/${encodeURIComponent(filmId)}`; }
@@ -77,9 +64,8 @@ function choosePeople(container, entries, isChecked, onChange, empty) {
   const selected = matches.filter(person => isChecked(person.id));
   const visible = [...selected, ...matches.filter(person => !isChecked(person.id)).slice(0, Math.max(0, 24 - selected.length))];
   container.replaceChildren(...visible.map(person => {
-    const label = document.createElement('label');
-    label.className = 'roster-check';
-    const input = document.createElement('input');
+    const label = node('label', undefined, 'roster-check');
+    const input = node('input');
     input.type = 'checkbox';
     input.checked = isChecked(person.id);
     input.addEventListener('change', () => onChange(person.id, input.checked));
@@ -88,9 +74,7 @@ function choosePeople(container, entries, isChecked, onChange, empty) {
   }));
   if (!visible.length) container.textContent = query && entries.length ? 'No characters match.' : empty;
   if (visible.length < matches.length) {
-    const hint = document.createElement('p');
-    hint.className = 'hint roster-limit';
-    hint.textContent = `Showing ${visible.length} of ${matches.length}. Search to narrow the list.`;
+    const hint = node('p', `Showing ${visible.length} of ${matches.length}. Search to narrow the list.`, 'hint roster-limit');
     container.append(hint);
   }
 }
@@ -148,7 +132,7 @@ function updateMemberReference() {
 referenceSet.addEventListener('change', updateMemberReference);
 referenceMode.addEventListener('change', updateMemberReference);
 
-function drawEpisode() {
+function drawEpisodePeople() {
   const selected = episode();
   byId('episode-controls').hidden = !selected;
   if (!selected) return;
@@ -163,7 +147,12 @@ function drawEpisode() {
       toggle(selected.guests, id, checked); drawReferenceMembers(selected); markDirty();
     },
     'No additional characters in the library.');
-  drawReferenceMembers(selected);
+}
+
+function drawEpisode() {
+  drawEpisodePeople();
+  const selected = episode();
+  if (selected) drawReferenceMembers(selected);
 }
 
 function drawRecurring() {
@@ -178,7 +167,15 @@ function drawRecurring() {
   }, 'Create characters in the library first.');
 }
 
-byId('roster-search').addEventListener('input', () => { drawRecurring(); drawEpisode(); });
+let rosterTimer;
+byId('roster-search').addEventListener('input', () => {
+  clearTimeout(rosterTimer);
+  rosterTimer = setTimeout(() => {
+    if (!draft) return;
+    drawRecurring();
+    drawEpisodePeople();
+  }, 200);
+});
 
 function drawPlan() {
   byId('show-editor').hidden = !draft;
@@ -211,7 +208,7 @@ newShow.addEventListener('submit', event => {
   event.preventDefault();
   const name = newShow.elements.name.value;
   action(async () => {
-    const show = await api('/api/shows', 'POST', {name});
+    const show = await api('/api/shows', {method: 'POST', body: {name}});
     shows.push(show);
     newShow.reset();
     selectShow(show.id);
@@ -241,7 +238,7 @@ byId('discard-plan').addEventListener('click', () => {
   notice.textContent = 'Unsaved changes discarded.';
 });
 byId('save-plan').addEventListener('click', () => action(async () => {
-  const saved = await api(`/api/shows/${draft.id}`, 'PUT', draft);
+  const saved = await api(`/api/shows/${draft.id}`, {method: 'PUT', body: draft});
   shows = shows.map(show => show.id === saved.id ? saved : show);
   selectShow(saved.id);
   notice.textContent = 'Show plan saved.';
@@ -253,9 +250,7 @@ function showPreview(data) {
   byId('existing-cast').textContent = data.existing.length ? `Existing film cast: ${data.existing.join(', ')}` : 'Existing film cast: none';
   const list = byId('planned-cast');
   list.replaceChildren(...data.planned.map(member => {
-    const item = document.createElement('li');
-    item.textContent = `${member.name} — ${member.status === 'already_cast' ? 'Already in film' : 'Will be added'}${member.reference ? ` · ${member.reference}` : ''}`;
-    return item;
+    return node('li', `${member.name} — ${member.status === 'already_cast' ? 'Already in film' : 'Will be added'}${member.reference ? ` · ${member.reference}` : ''}`);
   }));
   castPreview.hidden = false;
 }
@@ -267,7 +262,7 @@ byId('send-episode').addEventListener('click', () => action(async () => {
   const target = endpoint();
   const revision = previewRevision;
   clearPreview();
-  const result = await api(`${target}/send`, 'POST', {revision});
+  const result = await api(`${target}/send`, {method: 'POST', body: {revision}});
   notice.textContent = result.added.length ? `Added to ${result.film}: ${result.added.join(', ')}.`
     : `No cast changes needed in ${result.film}.`;
 }));

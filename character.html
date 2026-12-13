@@ -7,13 +7,17 @@
   <link rel="stylesheet" href="/studio.css">
   <script src="/ui.js" defer></script>
   <script src="/character.js" defer></script>
+  <script src="/photos.js" defer></script>
+  <script src="/jobs.js" defer></script>
+  <script src="/upscale.js" defer></script>
   <script src="/edits.js" defer></script>
   <script src="/reference-sets.js" defer></script>
+  <script src="/cast.js" defer></script>
   <script src="/video-frames.js" defer></script>
   <script src="/training.js" defer></script>
 </head>
 <body>
-  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"><a href="/" aria-current="true">Library</a><a href="/batches">Batches</a><a href="/planner">Episodes</a><a href="/workflows">Workflows</a><a href="/vision">Vision</a><a href="/studio">Connection</a></nav></header>
+  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"></nav></header>
   <main class="shell character-shell">
     <a id="back-library" class="back-link" href="/">← Back to library</a>
     <p id="character-notice" class="notice" role="status">Opening character…</p>
@@ -83,7 +87,7 @@
       <p class="hint" id="training-connection"></p>
       <form id="train-form">
         <p class="hint">Select 8–24 distinct photos or reference crops of the same character. On the Spark, training uses Studio’s GPU queue and frees memory by stopping ComfyUI.</p>
-        <div id="training-photos" class="gallery-photos" aria-label="Training photos"></div>
+        <div id="training-photos" class="gallery-photos" role="group" aria-label="Training photos"></div>
         <label>Trigger word <input name="trigger" required pattern="[a-z][a-z0-9]{3,31}" maxlength="32" autocomplete="off"></label>
         <label>Training steps <input name="steps" type="number" min="300" max="3000" value="300" required></label>
         <label>Training size <select name="size"><option value="small">Small · 704 × 384</option><option value="standard">Standard · 928 × 512</option></select></label>
@@ -93,6 +97,7 @@
         <label>Training job <select id="training-job"></select></label>
         <p id="training-job-status" class="hint" role="status"></p>
         <button id="retry-lora" type="button" class="secondary" hidden>Retry with same photos</button>
+        <button id="discard-lora" type="button" class="secondary" hidden>Discard</button>
         <button id="collect-lora" type="button" class="secondary" hidden>Save trained weights</button>
         <a id="download-lora" class="download" download hidden>Download LoRA weights</a>
         <a id="trainer-studio-link" target="_blank" rel="noopener" hidden>Open Imagination Studio</a>

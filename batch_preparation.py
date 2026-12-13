@@ -3,18 +3,22 @@
 import asyncio
 import logging
 import sqlite3
-from contextlib import asynccontextmanager, closing, contextmanager
-from threading import Lock
+from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from http_guards import require_marker
+from local_store import SqliteQueue, sibling_root
 from photo_defaults import preferred_photo
 from workflow_settings import read_endpoint
 
 LOG = logging.getLogger(__name__)
+# Finished batches retained beside the library. Older finished batches and their items are deleted.
+MAX_FINISHED_BATCHES = 100
+MARKER = require_marker('Use the Portrait Studio batch page.')
 
 
 BatchKind = Literal['photo', 'sheet']
@@ -28,36 +32,23 @@ class BatchInput(BaseModel):
 
 
 def batch_routes(library, person, presets, submit, progress):
-    root = library.with_name(library.name + '-batches')
-    lock = Lock()
-    initialized = False
+    root = sibling_root(library, 'batches')
+    store = SqliteQueue(root / 'queue.sqlite3', '''
+        CREATE TABLE IF NOT EXISTS batch (
+            id TEXT PRIMARY KEY, workflow TEXT NOT NULL, name TEXT NOT NULL,
+            endpoint TEXT NOT NULL, modifier TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'photo'
+        );
+        CREATE TABLE IF NOT EXISTS item (
+            id TEXT PRIMARY KEY, batch TEXT NOT NULL, person TEXT NOT NULL,
+            name TEXT NOT NULL, still TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'waiting', error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS item_batch ON item(batch);
+        CREATE INDEX IF NOT EXISTS item_status ON item(status);
+    ''')
 
-    @contextmanager
     def database():
-        nonlocal initialized
-        with lock:
-            if not initialized:
-                root.mkdir(parents=True, exist_ok=True)
-                with closing(sqlite3.connect(root / 'queue.sqlite3')) as db:
-                    db.executescript('''
-                        CREATE TABLE IF NOT EXISTS batch (
-                            id TEXT PRIMARY KEY, workflow TEXT NOT NULL, name TEXT NOT NULL,
-                            endpoint TEXT NOT NULL, modifier TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'photo'
-                        );
-                        CREATE TABLE IF NOT EXISTS item (
-                            id TEXT PRIMARY KEY, batch TEXT NOT NULL, person TEXT NOT NULL,
-                            name TEXT NOT NULL, still TEXT NOT NULL,
-                            status TEXT NOT NULL DEFAULT 'waiting', error TEXT
-                        );
-                        CREATE INDEX IF NOT EXISTS item_batch ON item(batch);
-                        CREATE INDEX IF NOT EXISTS item_status ON item(status);
-                    ''')
-                    if 'kind' not in {column[1] for column in db.execute('PRAGMA table_info(batch)')}:
-                        db.execute("ALTER TABLE batch ADD COLUMN kind TEXT NOT NULL DEFAULT 'photo'")
-                initialized = True
-        with closing(sqlite3.connect(root / 'queue.sqlite3')) as db, db:
-            db.row_factory = sqlite3.Row
-            yield db
+        return store.connect()
 
     def eligible(kind):
         if not read_endpoint(library):
@@ -67,15 +58,35 @@ def batch_routes(library, person, presets, submit, progress):
                 for key, preset in presets().items()
                 if preset['kind'] in kinds and not preset['bindings'].get('outfit')}
 
+    def next_row(db):
+        query = '''SELECT item.*, batch.workflow, batch.endpoint, batch.modifier, batch.kind FROM item
+            JOIN batch ON batch.id = item.batch WHERE item.status = ? ORDER BY item.rowid LIMIT 1'''
+        for status in ('rendering', 'unknown', 'waiting'):
+            row = db.execute(query, (status,)).fetchone()
+            if row is not None:
+                return row
+        return None
+
+    def prune_finished(db):
+        finished = db.execute('''
+            SELECT batch.id FROM batch
+            WHERE NOT EXISTS (
+                SELECT 1 FROM item WHERE item.batch = batch.id AND item.status NOT IN ('done', 'failed')
+            )
+            ORDER BY batch.rowid DESC
+        ''').fetchall()
+        stale = [row[0] for row in finished[MAX_FINISHED_BATCHES:]]
+        if not stale:
+            return
+        db.executemany('DELETE FROM item WHERE batch = ?', ((item,) for item in stale))
+        db.executemany('DELETE FROM batch WHERE id = ?', ((item,) for item in stale))
+
     def step():
-        if not initialized and not (root / 'queue.sqlite3').is_file():
+        if not store.ready and not store.path.is_file():
             return
         with database() as db:
-            row = db.execute('''SELECT item.*, batch.workflow, batch.endpoint, batch.modifier, batch.kind FROM item
-                JOIN batch ON batch.id = item.batch WHERE item.status = 'rendering' ORDER BY item.rowid LIMIT 1''').fetchone()
-            if row is None:
-                row = db.execute('''SELECT item.*, batch.workflow, batch.endpoint, batch.modifier, batch.kind FROM item
-                    JOIN batch ON batch.id = item.batch WHERE item.status = 'waiting' ORDER BY item.rowid LIMIT 1''').fetchone()
+            prune_finished(db)
+            row = next_row(db)
         if row is None:
             return
         try:
@@ -90,6 +101,9 @@ def batch_routes(library, person, presets, submit, progress):
             error = job.get('error')
         except HTTPException as failure:
             status, error = 'failed', str(failure.detail)
+        except Exception:
+            LOG.exception('Could not advance batch item %s', row['id'])
+            status, error = 'failed', 'Could not prepare this item. The batch will continue with the next character.'
         if status != row['status'] or error != row['error']:
             with database() as db:
                 db.execute('UPDATE item SET status = ?, error = ? WHERE id = ?', (status, error, row['id']))
@@ -131,10 +145,8 @@ def batch_routes(library, person, presets, submit, progress):
                               (batch_id.hex,)).fetchall()
         return dict(batch) | {'items': [dict(row) for row in rows]}
 
-    @router.post('', status_code=202)
-    def start(form: BatchInput, request: Request):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use the Portrait Studio batch page.')
+    @router.post('', status_code=202, dependencies=[Depends(MARKER)])
+    def start(form: BatchInput):
         workflow = eligible(form.kind).get(form.workflow)
         if workflow is None:
             raise HTTPException(400, 'Choose a registered single-photo workflow for this batch type.')

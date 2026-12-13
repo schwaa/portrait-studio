@@ -7,6 +7,9 @@ import stat
 from datetime import datetime
 from itertools import pairwise
 from pathlib import Path
+from uuid import uuid4
+
+from local_store import sibling_root
 
 MANIFEST = 'person.json'
 FIELDS = {'schema_version', 'id', 'name', 'description', 'canonical_still', 'stills'}
@@ -14,6 +17,7 @@ PERSON_ID = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
 STILL = re.compile(r'stills/(?i:([a-z0-9][a-z0-9_-]{0,95})\.(?:png|jpe?g|webp))', re.ASCII)
 DEVICE = re.compile(r'(?:con|prn|aux|nul|com[1-9]|lpt[1-9])')
 REFERENCE_DIR = 'reference-sets'
+STAGING_PREFIX = '.import-'
 REFERENCE_VIEWS = ('close-up', 'front', 'side', 'back')
 REFERENCE_FILE = re.compile(r'reference-sets/[0-9a-f]{32}/(?:set\.json|source\.(?:png|jpg|webp)|(?:close-up|front|side|back)\.png)')
 _SET_ID = re.compile(r'[0-9a-f]{32}')
@@ -40,7 +44,7 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
 
 
 def reference_root(library: Path) -> Path:
-    return library.with_name(f'{library.name}-{REFERENCE_DIR}')
+    return sibling_root(library, REFERENCE_DIR)
 
 
 def _valid_set(info, set_id):
@@ -77,6 +81,8 @@ def reference_package_paths(root: Path) -> list[Path]:
         raise PackageError('reference-sets/ must be an ordinary directory')
     paths = []
     for folder in sorted(root.iterdir()):
+        if folder.name.startswith('.'):
+            continue
         if not _SET_ID.fullmatch(folder.name) or not stat.S_ISDIR(folder.lstat().st_mode):
             raise PackageError('reference-sets/ must contain only set directories with lowercase UUID IDs')
         files = {entry.name: entry for entry in folder.iterdir()}
@@ -145,33 +151,76 @@ def _read_package(source: Path, *, portable=False) -> tuple[dict, bytes]:
     return manifest, raw
 
 
-def _copy_package(source: Path, destination: Path, stills: list[str], raw: bytes, *, references=None) -> Path:
+def _stage(parent: Path) -> Path:
+    staging = parent / f'{STAGING_PREFIX}{uuid4().hex}'
+    staging.mkdir()
+    return staging
+
+
+def _copy_tree(source: Path, staging: Path, paths: list[Path]) -> None:
+    for path in paths:
+        (staging / path.parent).mkdir(exist_ok=True)
+        shutil.copyfile(source / path, staging / path, follow_symlinks=False)
+        if not stat.S_ISREG((staging / path).lstat().st_mode):
+            raise PackageError('source reference file changed during copy')
+
+
+def _publish(staging: Path, destination: Path) -> None:
     try:
-        destination.mkdir()
+        staging.rename(destination)
     except FileExistsError as error:
         raise PackageError(f'destination already exists: {destination}') from error
-    reference_destination = None
+
+
+def _copy_package(source: Path, destination: Path, stills: list[str], raw: bytes, *, references=None) -> Path:
     try:
-        (destination / 'stills').mkdir()
+        destination.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise PackageError(f'destination already exists: {destination}') from FileExistsError(destination)
+    staging = None
+    reference_staging = None
+    published_references = None
+    try:
+        staging = _stage(destination.parent)
+        (staging / 'stills').mkdir()
         for still in stills:
-            shutil.copyfile(source / still, destination / still, follow_symlinks=False)
-            if not stat.S_ISREG((destination / still).lstat().st_mode):
+            shutil.copyfile(source / still, staging / still, follow_symlinks=False)
+            if not stat.S_ISREG((staging / still).lstat().st_mode):
                 raise PackageError('source still changed during copy')
+        outside = None
         if references:
             reference_source, target, paths = references
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.mkdir()
-            reference_destination = target
-            for path in paths:
-                (target / path.parent).mkdir(exist_ok=True)
-                shutil.copyfile(reference_source / path, target / path, follow_symlinks=False)
-                if not stat.S_ISREG((target / path).lstat().st_mode):
-                    raise PackageError('source reference file changed during copy')
-        (destination / MANIFEST).write_bytes(raw)
+            if target.is_relative_to(destination):
+                inside = staging / target.relative_to(destination)
+                inside.mkdir(parents=True)
+                _copy_tree(reference_source, inside, paths)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    target.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise PackageError(f'destination already exists: {target}') from FileExistsError(target)
+                reference_staging = _stage(target.parent)
+                _copy_tree(reference_source, reference_staging, paths)
+                outside = target
+        (staging / MANIFEST).write_bytes(raw)
+        if outside is not None:
+            _publish(reference_staging, outside)
+            published_references = outside
+            reference_staging = None
+        _publish(staging, destination)
+        staging = None
     except BaseException:
-        shutil.rmtree(destination)
-        if reference_destination is not None and not reference_destination.is_relative_to(destination):
-            shutil.rmtree(reference_destination)
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+        if reference_staging is not None:
+            shutil.rmtree(reference_staging, ignore_errors=True)
+        if published_references is not None:
+            shutil.rmtree(published_references, ignore_errors=True)
         raise
     return destination
 

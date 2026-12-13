@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -18,17 +18,29 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from character_profiles import OPTIONS, Profile, match_profile, read_profile, write_profile
-from local_store import write_atomic
+from http_guards import person_reader, require_marker, require_multipart
+from local_store import metadata_lock, write_atomic
+from media import IMAGE_TYPES
 from person_package import (
-    MANIFEST, REFERENCE_DIR, REFERENCE_FILE, STILL, PackageError, import_person, read_person,
-    reference_package_paths, reference_root,
+    MANIFEST,
+    REFERENCE_DIR,
+    REFERENCE_FILE,
+    STILL,
+    PackageError,
+    import_person,
+    read_person,
+    reference_package_paths,
+    reference_root,
 )
 from photo_defaults import preferred_photo, set_preferred_photo
 from thumbnails import thumbnail_response
 
 MAX_BODY = 64 * 1024 * 1024
 MAX_STILLS = 32
-IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}
+MAX_NAME = 200
+MAX_DESCRIPTION = 4000
+_PAGE = [Depends(require_marker('Use the Portrait Studio character page.'))]
+_UPLOAD = [Depends(require_marker('Use the Portrait Studio page to upload files.'))]
 
 
 class Description(BaseModel):
@@ -49,6 +61,8 @@ def _save_uploads(library, form, *, creating, deduplicate=False):
         canonical = form.get('canonical_index')
         if not isinstance(name, str) or not name.strip() or not isinstance(description, str):
             raise HTTPException(400, 'Enter a character name and description.')
+        if len(name.strip()) > MAX_NAME or len(description) > MAX_DESCRIPTION:
+            raise HTTPException(400, 'Use a name of at most 200 characters and a description of at most 4000.')
         if not isinstance(canonical, str) or canonical not in {str(i) for i in range(len(uploads))}:
             raise HTTPException(400, 'Choose a canonical still.')
         if len(uploads) > MAX_STILLS:
@@ -103,12 +117,7 @@ def _save_uploads(library, form, *, creating, deduplicate=False):
 
 def library_routes(library: Path, vision) -> APIRouter:
     router = APIRouter(prefix='/api/people')
-
-    def get_person(person_id):
-        try:
-            return read_person(person_id, library)
-        except PackageError as error:
-            raise HTTPException(404, 'Character not available.') from error
+    get_person = person_reader(library)
 
     @router.get('')
     def list_people(request: Request, page: int | None = Query(None, ge=1),
@@ -122,7 +131,7 @@ def library_routes(library: Path, vision) -> APIRouter:
         unavailable = 0
         try:
             for entry in library.iterdir():
-                if not entry.is_dir():
+                if not entry.is_dir() or entry.name.startswith('.'):
                     continue
                 try:
                     person = read_person(entry.name, library)
@@ -159,11 +168,9 @@ def library_routes(library: Path, vision) -> APIRouter:
         person = get_person(person_id)
         return {'person': person, 'profile_options': OPTIONS, 'default_photo': preferred_photo(library, person)[0]}
 
-    @router.put('/{person_id}/default-photo')
-    def put_default_photo(person_id: str, form: DefaultPhoto, request: Request):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use the Portrait Studio character page.')
-        with vision.metadata_lock:
+    @router.put('/{person_id}/default-photo', dependencies=_PAGE)
+    def put_default_photo(person_id: str, form: DefaultPhoto):
+        with metadata_lock:
             if not set_preferred_photo(library, get_person(person_id), form.photo):
                 raise HTTPException(400, 'Choose an original or saved look for this character.')
         return {'default_photo': form.photo}
@@ -173,21 +180,17 @@ def library_routes(library: Path, vision) -> APIRouter:
         get_person(person_id)
         return read_profile(library, person_id)
 
-    @router.put('/{person_id}/profile')
-    def put_profile(person_id: str, profile: Profile, request: Request):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use the Portrait Studio character page.')
+    @router.put('/{person_id}/profile', dependencies=_PAGE)
+    def put_profile(person_id: str, profile: Profile):
         changes = profile.model_dump(exclude_unset=True)
-        with vision.metadata_lock:
+        with metadata_lock:
             get_person(person_id)
             vision.manual(person_id, 'original', changes)
             return write_profile(library, person_id, Profile.model_validate(read_profile(library, person_id) | changes))
 
-    @router.put('/{person_id}/description')
-    def put_description(person_id: str, form: Description, request: Request):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use the Portrait Studio character page.')
-        with vision.metadata_lock:
+    @router.put('/{person_id}/description', dependencies=_PAGE)
+    def put_description(person_id: str, form: Description):
+        with metadata_lock:
             person = get_person(person_id)
             vision.manual(person_id, 'original', ['description'])
             description = form.description.strip()
@@ -201,22 +204,19 @@ def library_routes(library: Path, vision) -> APIRouter:
         return person
 
     async def write_person(request, *, creating, deduplicate=False):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use the Portrait Studio page to upload files.')
-        if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'multipart/form-data':
-            raise HTTPException(415, 'Use a multipart upload.')
+        require_multipart(request)
         async with request.form(max_files=MAX_STILLS + 1 if creating else 1000, max_fields=3, max_part_size=65536) as form:
             return await run_in_threadpool(save_and_enqueue, form, creating, deduplicate)
 
-    @router.post('/create', status_code=201)
+    @router.post('/create', status_code=201, dependencies=_UPLOAD)
     async def create_person(request: Request):
         return await write_person(request, creating=True)
 
-    @router.post('/import', status_code=201)
+    @router.post('/import', status_code=201, dependencies=_UPLOAD)
     async def import_package(request: Request):
         return await write_person(request, creating=False)
 
-    @router.post('/import-photos', status_code=201)
+    @router.post('/import-photos', status_code=201, dependencies=_UPLOAD)
     async def import_photos(request: Request):
         return await write_person(request, creating=True, deduplicate=True)
 
@@ -244,7 +244,7 @@ def library_routes(library: Path, vision) -> APIRouter:
             reference_paths = reference_package_paths(references)
         except (OSError, PackageError) as error:
             raise HTTPException(409, f'Could not export the character’s reference sets: {error}') from error
-        archive = tempfile.TemporaryFile(dir=library.parent)
+        archive = tempfile.TemporaryFile(dir=library.parent)  # noqa: SIM115 — closed after the response is sent
         try:
             with zipfile.ZipFile(archive, 'w') as output:
                 for path in (MANIFEST, *person['stills']):

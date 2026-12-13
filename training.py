@@ -2,23 +2,23 @@
 import json
 import re
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 from typing import Literal
-from urllib.error import HTTPError
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from character_profiles import edit_root
-from local_store import write_atomic
-from person_package import REFERENCE_VIEWS, PackageError, read_person, reference_root
+from http_guards import person_reader, require_marker
+from local_store import sibling_root, write_atomic
+from looks import saved_look
+from person_package import REFERENCE_VIEWS, reference_root
 from photo_defaults import photo_path
-from studio_edits import TRANSPORT_ERRORS, StudioEditError
+from studio_client import training_studio_errors
 
 MODEL = 'minimax-h3'
 MIN_PHOTOS = 8
@@ -26,6 +26,7 @@ MAX_WEIGHTS = 2 * 1024**3
 ACTIVE = {'preparing', 'submitting', 'queued', 'running', 'stopping', 'unconfirmed'}
 IDENTIFIER = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}')
 SHEET_PHOTO = re.compile(r'sheet:([0-9a-f]{32}):(close-up|front|side|back)')
+MARKER = require_marker('Use the Portrait Studio training panel.')
 
 
 class TrainingInput(BaseModel):
@@ -39,38 +40,11 @@ def valid_id(value):
     return isinstance(value, str) and IDENTIFIER.fullmatch(value)
 
 
-@contextmanager
-def studio_errors():
-    try:
-        yield
-    except HTTPError as error:
-        with error:
-            try:
-                message = json.loads(error.read(8192)).get('error')
-            except (AttributeError, ValueError):
-                message = None
-        detail = message[:400] if isinstance(message, str) else f'Imagination Studio returned HTTP {error.code}.'
-        raise HTTPException(502, detail) from error
-    except StudioEditError as error:
-        raise HTTPException(502, str(error)) from error
-    except TRANSPORT_ERRORS as error:
-        raise HTTPException(502, 'Could not reach the configured Imagination Studio or read its response.') from error
-
-
 def training_routes(library, studio):
     router = APIRouter(prefix='/api/people/{person_id}/lora')
-    root = library.with_name(library.name + '-training')
+    root = sibling_root(library, 'training')
     lock = Lock()
-
-    def marker(request):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use the Portrait Studio training panel.')
-
-    def person(person_id):
-        try:
-            return read_person(person_id, library)
-        except PackageError as error:
-            raise HTTPException(404, 'Character not available.') from error
+    person = person_reader(library)
 
     def record(folder):
         try:
@@ -93,19 +67,21 @@ def training_routes(library, studio):
     def refresh(folder, job):
         if job['status'] == 'preparing':
             return save(folder, job, status='error', error='Portrait Studio stopped before submitting training.')
+        if job['status'] == 'unconfirmed' and job.get('studio_url') != studio.config.url:
+            return job
         if job['status'] not in ACTIVE:
             return job
         ensure_same_studio(job)
-        with studio_errors():
+        with training_studio_errors():
             identifier = job.get('lora') or job.get('remote_id')
             if not identifier:
-                matches = (item for item in studio._json('/api/train').get('runs', [])
+                matches = (item for item in studio.get_json('/api/train').get('runs', [])
                            if item.get('dataset') == job.get('dataset') and item.get('name') == job['name'])
                 found = next(matches, {})
                 if not valid_id(found.get('lora')):
                     return job
                 identifier = found['lora']
-            result = studio._json('/api/train/status/' + quote(identifier, safe=''))
+            result = studio.get_json('/api/train/status/' + quote(identifier, safe=''))
         run, entry = result.get('run') or {}, result.get('job') or {}
         lora = result.get('lora')
         fields = {'step': run.get('saved', 0), 'estimate': entry.get('estimate') or job.get('estimate')}
@@ -137,7 +113,7 @@ def training_routes(library, studio):
                     'url': f'{url}/{still}/thumbnail'} for i, still in enumerate(manifest['stills'], 1)]
         for path in sorted((edit_root(library) / person_id).glob('*/job.json')):
             look = record(path.parent)
-            if look['status'] == 'done' and look.get('name'):
+            if saved_look(look):
                 ident = path.parent.name
                 choices.append({'id': f'look:{ident}', 'label': look['name'], 'url': f'{url}/edits/{ident}/thumbnail'})
         for path in sorted((reference_root(library) / person_id).glob('*/set.json')):
@@ -150,19 +126,19 @@ def training_routes(library, studio):
                 'jobs': sorted(jobs, key=lambda job: job['created'], reverse=True)}
 
     def require_idle_trainer():
-        with studio_errors():
-            if not studio._json('/api/train').get('ready'):
+        with training_studio_errors():
+            if not studio.get_json('/api/train').get('ready'):
                 raise HTTPException(409, 'The configured Studio says its H3 trainer is not ready.')
-            queue = studio._json('/api/jobs', limit=16 * 1024 * 1024)
+            queue = studio.get_json('/api/jobs', limit=16 * 1024 * 1024, expect=list)
             if any(entry['status'] in {'queued', 'running', 'stopping'} for entry in queue):
                 raise HTTPException(409, 'Imagination Studio is busy. Wait until its queue is idle before training.')
 
     def submit(folder, job):
         job = save(folder, job, status='submitting', remote_id=None, lora=None, error=None)
         try:
-            with studio_errors():
+            with training_studio_errors():
                 body = {key: job[key] for key in ('dataset', 'name', 'steps', 'size')}
-                submitted = studio._json('/api/train/start', json.dumps(body).encode(), 'application/json')
+                submitted = studio.post_json('/api/train/start', json.dumps(body).encode())
                 remote_id = submitted.get('id')
                 if not valid_id(remote_id):
                     raise HTTPException(502, 'Studio did not confirm the training job ID.')
@@ -172,9 +148,8 @@ def training_routes(library, studio):
         return public(save(folder, job, status='queued', remote_id=remote_id, lora=lora if valid_id(lora) else None,
                            estimate=submitted.get('estimate')))
 
-    @router.post('', status_code=202)
-    def start(person_id: str, form: TrainingInput, request: Request):
-        marker(request)
+    @router.post('', status_code=202, dependencies=[Depends(MARKER)])
+    def start(person_id: str, form: TrainingInput):
         manifest = person(person_id)
         if len(set(form.photos)) != len(form.photos):
             raise HTTPException(400, 'Select each training photo only once.')
@@ -196,10 +171,10 @@ def training_routes(library, studio):
                                 'trigger': form.trigger, 'photos': form.photos, 'steps': form.steps, 'size': form.size,
                                 'created': folder.stat().st_mtime, 'status': 'preparing'})
             try:
-                with studio_errors():
+                with training_studio_errors():
                     uploads = [studio.upload_still(path) for path in paths]
                     dataset = {'name': name, 'trigger': form.trigger, 'kind': 'character', 'items': uploads, 'captions': 'none'}
-                    dataset_id = studio._json('/api/train/datasets', json.dumps(dataset).encode(), 'application/json').get('id')
+                    dataset_id = studio.post_json('/api/train/datasets', json.dumps(dataset).encode()).get('id')
                     if not valid_id(dataset_id):
                         raise HTTPException(502, 'Studio did not confirm the H3 dataset.')
             except HTTPException as error:
@@ -207,18 +182,38 @@ def training_routes(library, studio):
                 raise
             return submit(folder, job | {'dataset': dataset_id})
 
-    @router.post('/{job_id}/retry', status_code=202)
-    def retry(person_id: str, job_id: UUID, request: Request):
-        marker(request)
+    @router.post('/{job_id}/retry', status_code=202, dependencies=[Depends(MARKER)])
+    def retry(person_id: str, job_id: UUID):
         person(person_id)
         folder = root / person_id / job_id.hex
         with lock:
             job = refresh(folder, record(folder))
+            renamed = job | {'name': f"Portrait {job['trigger']}-{uuid4().hex[:5]}", 'studio_url': studio.config.url}
+            if job['status'] == 'unconfirmed':
+                if not job.get('dataset'):
+                    raise HTTPException(409, 'This submission has no dataset to retry.')
+                require_idle_trainer()
+                return submit(folder, renamed)
             if job['status'] not in {'stopped', 'error'} or job.get('step') != 0 or not job.get('dataset'):
                 raise HTTPException(409, 'Only a stopped run with a saved dataset and no checkpoint can be retried here.')
             ensure_same_studio(job)
             require_idle_trainer()
-            return submit(folder, job | {'name': f"Portrait {job['trigger']}-{uuid4().hex[:5]}"})
+            return submit(folder, renamed)
+
+    @router.post('/{job_id}/discard', dependencies=[Depends(MARKER)])
+    def discard(person_id: str, job_id: UUID):
+        person(person_id)
+        folder = root / person_id / job_id.hex
+        with lock:
+            job = record(folder)
+            if job['status'] != 'unconfirmed':
+                raise HTTPException(409, 'Only an unconfirmed training submission can be discarded.')
+            if job.get('studio_url') == studio.config.url:
+                job = refresh(folder, job)
+                if job['status'] != 'unconfirmed':
+                    raise HTTPException(409, 'Studio has this run. It can no longer be discarded.')
+            return public(save(folder, job, status='discarded',
+                               error='Discarded before Studio confirmed the submission.'))
 
     @router.get('/{job_id}')
     def status(person_id: str, job_id: UUID):
@@ -227,9 +222,8 @@ def training_routes(library, studio):
         with lock:
             return public(refresh(folder, record(folder)))
 
-    @router.post('/{job_id}/collect')
-    def collect(person_id: str, job_id: UUID, request: Request):
-        marker(request)
+    @router.post('/{job_id}/collect', dependencies=[Depends(MARKER)])
+    def collect(person_id: str, job_id: UUID):
         person(person_id)
         folder = root / person_id / job_id.hex
         with lock:
@@ -240,7 +234,7 @@ def training_routes(library, studio):
                 raise HTTPException(409, 'Wait until H3 training is complete in Imagination Studio.')
             ensure_same_studio(job)
             with tempfile.NamedTemporaryFile(dir=folder, prefix='.weights-', delete_on_close=False) as temporary:
-                with studio_errors(), studio._open(f"/files/loras/{quote(job['lora'], safe='')}.safetensors") as response:
+                with training_studio_errors(), studio.open(f"/files/loras/{quote(job['lora'], safe='')}.safetensors") as response:
                     size = 0
                     while chunk := response.read(1024**2):
                         size += len(chunk)

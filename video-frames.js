@@ -3,7 +3,7 @@
 (() => {
   const open = byId('open-video-frame');
   const creating = open.dataset.videoSource === 'create';
-  const base = creating ? '/api/video-frames' : `/api/people/${location.pathname.split('/').at(-1)}/video-frames`;
+  const base = creating ? '/api/video-frames' : `${personEndpoint()}/video-frames`;
   const dialog = byId('video-frame-dialog');
   const upload = byId('video-frame-upload');
   const save = byId('video-frame-save');
@@ -12,7 +12,6 @@
   const notice = byId('video-frame-notice');
   const scrub = save.elements.at;
   const submit = save.querySelector('button[type=submit]');
-  const marker = {'X-Portrait-Studio': 'person-package'};
   let session, request, previewURL, previewBlob, scrubTimer, generation = 0;
   if (creating) {
     byId('video-frame-name').hidden = true;
@@ -20,15 +19,8 @@
     submit.textContent = 'Use this frame';
   }
 
-  async function checked(path, options) {
-    const response = await fetch(path, options);
-    if (response.ok) return response;
-    const error = await response.json().catch(() => ({}));
-    throw new Error(typeof error.detail === 'string' ? error.detail : `Video import failed (${response.status}).`);
-  }
-
   function discard(url) {
-    if (url) fetch(url, {method: 'DELETE', headers: marker}).catch(() => {});
+    if (url) api(url, {method: 'DELETE'}).catch(() => {});
   }
 
   function reset() {
@@ -57,8 +49,7 @@
     submit.disabled = true;
     notice.textContent = 'Reading frame…';
     try {
-      const response = await checked(`${session}/preview?at=${at}`, {signal: request.signal});
-      const blob = await response.blob();
+      const blob = await api(`${session}/preview?at=${at}`, {signal: request.signal, blob: true});
       if (id !== generation) return;
       if (creating) previewBlob = blob;
       if (previewURL) URL.revokeObjectURL(previewURL);
@@ -86,8 +77,7 @@
     save.hidden = true;
     notice.textContent = 'Uploading clip…';
     try {
-      const response = await checked(base, {method: 'POST', headers: marker, body: file});
-      const clip = await response.json();
+      const clip = await api(base, {method: 'POST', body: file});
       if (id !== generation) { discard(`${base}/${clip.id}`); return; }
       discard(session);
       session = `${base}/${clip.id}`;
@@ -126,12 +116,11 @@
       return;
     }
     const id = generation;
-    const body = JSON.stringify({at: Number(scrub.value), name: save.elements.name.value.trim()});
+    const body = {at: Number(scrub.value), name: save.elements.name.value.trim()};
     for (const control of [...upload.elements, ...save.elements]) control.disabled = true;
     notice.textContent = 'Saving frame…';
     try {
-      const response = await checked(`${session}/save`, {method: 'POST', headers: {...marker, 'Content-Type': 'application/json'}, body});
-      const job = await response.json();
+      const job = await api(`${session}/save`, {method: 'POST', body});
       document.dispatchEvent(new CustomEvent('character-video-frame-saved', {detail: job}));
       if (id === generation) { session = undefined; dialog.close(); }
     } catch (error) {

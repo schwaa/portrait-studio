@@ -1,10 +1,14 @@
 """Searchable local profile metadata, independent of portable packages."""
 
 import json
+import logging
 
-from pydantic import BaseModel, ConfigDict, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, ValidationError, ValidationInfo, field_validator
 
-from local_store import write_atomic
+from local_store import sibling_root, write_atomic
+from looks import saved_look
+
+LOG = logging.getLogger(__name__)
 
 OPTIONS = {
     'safety': ['unclassified', 'sfw', 'nsfw'],
@@ -38,15 +42,23 @@ class Profile(BaseModel):
 
 
 def edit_root(library):
-    return library.with_name(library.name + '-edits')
+    return sibling_root(library, 'edits')
 
 
 def read_profile(library, person_id):
+    path = edit_root(library) / person_id / 'profile.json'
     try:
-        raw = (edit_root(library) / person_id / 'profile.json').read_bytes()
+        raw = path.read_bytes()
     except FileNotFoundError:
         return Profile().model_dump()
-    return Profile.model_validate_json(raw).model_dump()
+    except OSError:
+        LOG.exception('Ignoring unreadable profile for %s', person_id)
+        return Profile().model_dump()
+    try:
+        return Profile.model_validate_json(raw).model_dump()
+    except (ValidationError, ValueError, RecursionError):
+        LOG.exception('Ignoring invalid profile for %s', person_id)
+        return Profile().model_dump()
 
 
 def write_profile(library, person_id, profile):
@@ -62,8 +74,16 @@ def match_profile(library, person_id, filters):
 
     if matches(read_profile(library, person_id)):
         return {'name': 'Original', 'id': None}
-    for record in sorted((edit_root(library) / person_id).glob('*/job.json')):
-        job = json.loads(record.read_bytes())
-        if job.get('name') and matches(job.get('profile') or Profile().model_dump()):
-            return {'name': job['name'], 'id': job['id']}
+    folder = edit_root(library) / person_id
+    if not folder.is_dir():
+        return None
+    for record in sorted(folder.glob('*/job.json')):
+        if record.parent.name.startswith('.'):
+            continue
+        try:
+            job = json.loads(record.read_bytes())
+            if isinstance(job, dict) and saved_look(job) and matches(job.get('profile') or Profile().model_dump()):
+                return {'name': job['name'], 'id': job['id']}
+        except (OSError, ValueError, RecursionError, KeyError, TypeError):
+            LOG.exception('Skipping unreadable look record %s', record)
     return None

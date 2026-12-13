@@ -1,63 +1,29 @@
 """Imagination Studio's managed Qwen portrait edit queue."""
 
-import http.client
+import hashlib
 import json
 from pathlib import Path
-from urllib.parse import quote, urlsplit
-from urllib.request import Request
-from uuid import uuid4
+from urllib.error import HTTPError
+from urllib.parse import quote
 
-IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}
-MAX_IMAGE = 64 * 1024 * 1024
+from media import IMAGE_TYPES
+from provider_http import (
+    MAX_IMAGE,
+    StudioEditError,
+    checked_image,
+    if_deleted,
+    missing_listing,
+    multipart_body,
+    relative_parts,
+    valid_job_id,
+)
+from studio_client import StudioClient
+
 MODEL = 'qwen'
 LABEL = 'Qwen 2.1 Turbo'
 
 
-class StudioEditError(ValueError):
-    pass
-
-
-class StudioEditor:
-    def __init__(self, config, opener):
-        self.config = config
-        self.opener = opener
-
-    def _open(self, path, data=None, content_type=None, *, method=None):
-        config = self.config
-        headers = {}
-        if not config.url:
-            raise StudioEditError('Configure Imagination Studio first.')
-        if config.auth == 'required':
-            if not config.key:
-                raise StudioEditError('Configure the Imagination Studio access key first.')
-            target = urlsplit(config.url)
-            if target.scheme != 'https' and target.hostname not in {'127.0.0.1', '::1'}:
-                raise StudioEditError('Use HTTPS or an encrypted tunnel for a remote Studio access key.')
-            headers['X-Studio-Key'] = config.key
-        if content_type:
-            headers['Content-Type'] = content_type
-        return self.opener.open(Request(config.url + path, data=data, headers=headers, method=method), timeout=15)
-
-    def _json(self, path, data=None, content_type=None, *, method=None, limit=1024 * 1024):
-        with self._open(path, data, content_type, method=method) as response:
-            body = response.read(limit + 1)
-        if len(body) > limit:
-            raise StudioEditError('Studio returned an oversized response.')
-        try:
-            result = json.loads(body)
-        except (ValueError, RecursionError) as error:
-            raise StudioEditError('Studio did not return valid JSON.') from error
-        if not isinstance(result, list if path == '/api/jobs' and data is None else dict):
-            raise StudioEditError('Studio did not return the expected data.')
-        return result
-
-    def film(self, path):
-        return self._json(path, limit=16 * 1024 * 1024)
-
-    def save_film(self, path, film):
-        with self._open(path, json.dumps(film).encode(), 'application/json', method='PUT'):
-            pass
-
+class StudioEditor(StudioClient):
     def upload_still(self, still):
         suffix = still.suffix.lower()
         if suffix not in IMAGE_TYPES or still.stat().st_size > MAX_IMAGE:
@@ -68,9 +34,8 @@ class StudioEditor:
             raise StudioEditError('The selected still is empty or exceeds 64 MiB.')
         return self._upload(suffix, image)
 
-
     def prepare(self, still, reference=None):
-        state = self._json('/api/edit/state')
+        state = self.get_json('/api/edit/state')
         models = state.get('models')
         if not state.get('ready') or not isinstance(models, list) or not any(
             isinstance(model, dict) and model.get('id') == MODEL for model in models
@@ -82,11 +47,8 @@ class StudioEditor:
         return uploaded, [self._upload(*reference)] if reference is not None else []
 
     def _upload(self, suffix, image):
-        boundary = uuid4().hex
-        prefix = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="reference{suffix}"\r\n'
-                  f'Content-Type: {IMAGE_TYPES[suffix]}\r\n\r\n').encode()
-        body = b''.join((prefix, image, f'\r\n--{boundary}--\r\n'.encode()))
-        uploaded = self._json('/api/upload', body, f'multipart/form-data; boundary={boundary}').get('path')
+        boundary, body = multipart_body([('file', f'reference{suffix}', IMAGE_TYPES[suffix], image)])
+        uploaded = self.post_json('/api/upload', body, f'multipart/form-data; boundary={boundary}').get('path')
         if not isinstance(uploaded, str) or not uploaded:
             raise StudioEditError('Studio did not return an uploaded still path.')
         return uploaded
@@ -98,42 +60,78 @@ class StudioEditor:
         }}
         if references:
             body['params']['images'] = references
-        upstream_id = self._json('/api/jobs', json.dumps(body).encode(), 'application/json').get('id')
-        if not self.valid_job_id(upstream_id):
+        upstream_id = self.post_json('/api/jobs', json.dumps(body).encode()).get('id')
+        if not valid_job_id(upstream_id):
             raise StudioEditError('Studio did not return a usable job ID.')
         return upstream_id
-
-    @staticmethod
-    def valid_job_id(value):
-        return isinstance(value, str) and bool(value) and '/' not in value and value not in {'.', '..'}
 
     @staticmethod
     def title(job_id):
         return f'Portrait Studio {job_id}'
 
     def find_job(self, job_id):
-        matches = [row['id'] for row in self._json('/api/jobs')
+        try:
+            rows = self.get_json('/api/jobs', expect=list)
+        except HTTPError as error:
+            if missing_listing(error):
+                return None
+            raise
+        matches = [row['id'] for row in rows
                    if isinstance(row, dict) and row.get('kind') == 'edit'
-                   and row.get('title') == self.title(job_id) and self.valid_job_id(row.get('id'))]
+                   and row.get('title') == self.title(job_id) and valid_job_id(row.get('id'))]
         return matches[0] if len(matches) == 1 else None
 
     def job(self, upstream_id):
-        return self._json('/api/jobs/' + quote(upstream_id, safe=''))
+        try:
+            return self.get_json('/api/jobs/' + quote(upstream_id, safe=''))
+        except HTTPError as error:
+            if_deleted(error)
 
     def output(self, output_path):
-        parts = output_path.split('/')
-        if any(part in {'', '.', '..'} or '\\' in part for part in parts):
-            raise StudioEditError('Studio returned an invalid image path.')
+        parts = relative_parts(output_path, 'Studio returned an invalid image path.')
         suffix = Path(parts[-1]).suffix.lower()
         if suffix not in IMAGE_TYPES:
             raise StudioEditError('Studio did not return a supported image.')
-        with self._open('/files/' + '/'.join(quote(part, safe='') for part in parts)) as response:
-            if response.headers.get_content_type() != IMAGE_TYPES[suffix]:
-                raise StudioEditError('Studio returned a response that is not the expected image type.')
-            data = response.read(MAX_IMAGE + 1)
-        if not data or len(data) > MAX_IMAGE:
-            raise StudioEditError('Studio returned an empty or oversized image.')
-        return suffix, data
+        try:
+            with self.open('/files/' + '/'.join(quote(part, safe='') for part in parts)) as response:
+                return checked_image(response, suffix,
+                                     type_message='Studio returned a response that is not the expected image type.',
+                                     size_message='Studio returned an empty or oversized image.')
+        except HTTPError as error:
+            if_deleted(error)
+
+    def provider(self):
+        return StudioEditProvider(self)
 
 
-TRANSPORT_ERRORS = (OSError, http.client.HTTPException, StudioEditError)
+class StudioEditProvider:
+    """EditProvider: prepare/submit/find_job/job/fetch against Imagination Studio."""
+
+    def __init__(self, editor):
+        self.editor = editor
+        self.origin = hashlib.sha256(editor.config.url.encode()).hexdigest()
+
+    def prepare(self, source, reference, prompt, seed):
+        return self.editor.prepare(source, reference)
+
+    def submit(self, prepared, prompt, seed, job_id):
+        uploaded, references = prepared
+        return self.editor.submit(uploaded, references, prompt, seed, job_id)
+
+    def find_job(self, job_id):
+        return self.editor.find_job(job_id)
+
+    def job(self, upstream_id):
+        raw = self.editor.job(upstream_id)
+        if not isinstance(raw, dict):
+            raise StudioEditError('Studio did not return the expected data.')
+        return {'status': raw.get('status'), 'outputs': raw.get('outputs'), 'error': raw.get('error')}
+
+    def fetch(self, outputs):
+        if not isinstance(outputs, list):
+            return None
+        image = next((path for path in outputs if isinstance(path, str) and Path(path).suffix.lower() in IMAGE_TYPES), None)
+        return self.editor.output(image) if image else None
+
+    def submit_error(self, error):
+        return f'Studio rejected the edit (HTTP {error.code}).'

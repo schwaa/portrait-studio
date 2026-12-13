@@ -4,17 +4,22 @@ import shutil
 import subprocess
 import time
 from decimal import Decimal, InvalidOperation
+from threading import Lock
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
+
+from http_guards import require_marker
+from local_store import sibling_root, write_atomic
 
 MAX_CLIP = 64 * 1024 * 1024
 MAX_DURATION_MS = 120_000
 SESSION_TTL = 3600
 MAX_SESSIONS = 16
+MARKER = require_marker('Use the Portrait Studio page to change edits.')
 
 
 class FrameInput(BaseModel):
@@ -72,26 +77,32 @@ def extract(path, info, at):
     return image
 
 
-def video_frame_routes(library, person, require_marker, save_alternate):
-    root = library.with_name(library.name + '-video-uploads')
+def video_frame_routes(library, person, save_alternate):
+    root = sibling_root(library, 'video-uploads')
     routes = APIRouter()
+    sessions = Lock()
     character = '/api/people/{person_id}/video-frames'
     creation = '/api/video-frames'
 
-    def prune():
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        active = 0
-        for folder in root.iterdir():
-            try:
-                expired = time.time() - folder.stat().st_mtime >= SESSION_TTL
-            except FileNotFoundError:
-                continue
-            if expired:
-                shutil.rmtree(folder, ignore_errors=True)
-            else:
-                active += 1
-        if active >= MAX_SESSIONS:
-            raise HTTPException(429, 'Too many clips are open. Close another video import and try again.')
+    def reserve():
+        with sessions:
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            active = 0
+            for folder in list(root.iterdir()):
+                try:
+                    expired = time.time() - folder.stat().st_mtime >= SESSION_TTL
+                except FileNotFoundError:
+                    continue
+                if expired:
+                    shutil.rmtree(folder, ignore_errors=True)
+                else:
+                    active += 1
+            if active >= MAX_SESSIONS:
+                raise HTTPException(429, 'Too many clips are open. Close another video import and try again.')
+            clip_id = uuid4().hex
+            folder = root / clip_id
+            folder.mkdir(mode=0o700)
+            return clip_id, folder
 
     def session(person_id, clip_id):
         if person_id is not None:
@@ -101,23 +112,19 @@ def video_frame_routes(library, person, require_marker, save_alternate):
             info = json.loads((folder / 'session.json').read_bytes())
             if info['person'] == person_id and time.time() - folder.stat().st_mtime < SESSION_TTL:
                 return folder, info
-        except FileNotFoundError:
+        except (OSError, ValueError, KeyError, TypeError):
             pass
         raise HTTPException(404, 'This upload is no longer available. Choose the clip again.')
 
-    @routes.post(creation, status_code=201)
-    @routes.post(character, status_code=201)
+    @routes.post(creation, status_code=201, dependencies=[Depends(MARKER)])
+    @routes.post(character, status_code=201, dependencies=[Depends(MARKER)])
     async def upload(request: Request):
-        require_marker(request)
         person_id = request.path_params.get('person_id')
         if person_id is not None:
             await run_in_threadpool(person, person_id)
         if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
             raise HTTPException(503, 'Video import requires FFmpeg and FFprobe on the Portrait Studio server.')
-        await run_in_threadpool(prune)
-        clip_id = uuid4().hex
-        folder = root / clip_id
-        folder.mkdir(mode=0o700)
+        clip_id, folder = await run_in_threadpool(reserve)
         size = 0
         try:
             path = folder / 'clip'
@@ -126,9 +133,10 @@ def video_frame_routes(library, person, require_marker, save_alternate):
                     size += len(chunk)
                     if size > MAX_CLIP:
                         raise HTTPException(413, 'Choose a clip no larger than 64 MiB.')
-                    destination.write(chunk)
+                    await run_in_threadpool(destination.write, chunk)
             info = await run_in_threadpool(inspect, path)
-            (folder / 'session.json').write_text(json.dumps(info | {'person': person_id}))
+            payload = json.dumps(info | {'person': person_id}).encode()
+            await run_in_threadpool(write_atomic, folder / 'session.json', payload)
             return {'id': clip_id, 'duration_ms': info['duration_ms'], 'last_ms': info['last_ms']}
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
@@ -140,9 +148,8 @@ def video_frame_routes(library, person, require_marker, save_alternate):
         folder, info = session(request.path_params.get('person_id'), clip_id)
         return Response(extract(folder / 'clip', info, at), media_type='image/png')
 
-    @routes.post(character + '/{clip_id}/save', status_code=201)
-    def save(person_id: str, clip_id: UUID, frame: FrameInput, request: Request):
-        require_marker(request)
+    @routes.post(character + '/{clip_id}/save', status_code=201, dependencies=[Depends(MARKER)])
+    def save(person_id: str, clip_id: UUID, frame: FrameInput):
         name = frame.name.strip()
         if not name:
             raise HTTPException(400, 'Enter a name for the alternate.')
@@ -152,10 +159,9 @@ def video_frame_routes(library, person, require_marker, save_alternate):
         shutil.rmtree(folder, ignore_errors=True)
         return result
 
-    @routes.delete(creation + '/{clip_id}', status_code=204)
-    @routes.delete(character + '/{clip_id}', status_code=204)
+    @routes.delete(creation + '/{clip_id}', status_code=204, dependencies=[Depends(MARKER)])
+    @routes.delete(character + '/{clip_id}', status_code=204, dependencies=[Depends(MARKER)])
     def discard(clip_id: UUID, request: Request):
-        require_marker(request)
         folder, _ = session(request.path_params.get('person_id'), clip_id)
         shutil.rmtree(folder, ignore_errors=True)
         return Response(status_code=204)

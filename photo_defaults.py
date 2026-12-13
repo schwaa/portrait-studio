@@ -1,10 +1,14 @@
 """Per-character workflow defaults, separate from the portable package's canonical still."""
 
 import json
+import logging
 import re
 
 from character_profiles import edit_root
 from local_store import write_atomic
+from looks import saved_look
+
+LOG = logging.getLogger(__name__)
 
 LOOK = re.compile(r'look:([0-9a-f]{32})')
 
@@ -29,9 +33,13 @@ def photo_path(library, person, photo):
     folder = edit_root(library) / person['id'] / match[1]
     try:
         job = json.loads((folder / 'job.json').read_bytes())
+        kept = isinstance(job, dict) and saved_look(job)
     except FileNotFoundError:
         return None
-    if job['status'] == 'done' and job.get('name'):
+    except (OSError, ValueError, RecursionError, KeyError, TypeError):
+        LOG.exception('Ignoring unreadable look %s for %s', match[1], person['id'])
+        return None
+    if kept:
         output = folder / job['output']
         if output.is_file():
             return output

@@ -3,6 +3,7 @@
 import io
 import json
 import shutil
+import time
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -11,14 +12,16 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
-from person_package import PackageError, REFERENCE_VIEWS as VIEW_NAMES, read_person, reference_root
+from http_guards import person_reader, require_marker
+from person_package import REFERENCE_VIEWS as VIEW_NAMES
+from person_package import reference_root
 from photo_defaults import photo_path
 from slate_cast import FilmID, SlateCaster
 
@@ -75,7 +78,17 @@ def save_sheet(library, person_id, set_id, layout, original, size):
                 'source_file': source_file, 'cuts': list(layout.cuts), 'face_bottom': layout.face_bottom, 'views': []}
         edges = (0, *(sheet.width * cut // 1000 for cut in layout.cuts), sheet.width)
         mode = 'RGBA' if sheet.has_transparency_data else 'RGB'
-        with TemporaryDirectory(prefix='.split-', dir=target) as staging:
+        staging_root = reference_root(library) / '.staging'
+        staging_root.mkdir(parents=True, exist_ok=True)
+        cutoff = time.time() - 3600
+        for stale in staging_root.iterdir():
+            try:
+                expired = stale.stat().st_mtime < cutoff
+            except FileNotFoundError:
+                continue
+            if expired:
+                shutil.rmtree(stale, ignore_errors=True)
+        with TemporaryDirectory(prefix='split-', dir=staging_root) as staging:
             folder = Path(staging) / 'set'
             folder.mkdir()
             original.seek(0)
@@ -105,16 +118,8 @@ def reference_set_routes(library, studio):
     router = APIRouter(prefix='/api/people/{person_id}/reference-sets')
     root = reference_root(library)
     caster = SlateCaster(studio)
-
-    def person(person_id):
-        try:
-            return read_person(person_id, library)
-        except PackageError as error:
-            raise HTTPException(404, 'Character not available.') from error
-
-    def marker(request):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use the Portrait Studio character page.')
+    person = person_reader(library)
+    marker = [Depends(require_marker('Use the Portrait Studio character page.'))]
 
     def load(person_id, set_id):
         manifest = person(person_id)
@@ -149,9 +154,8 @@ def reference_set_routes(library, studio):
         with stream as original:
             return save_sheet(library, pid, uuid4(), layout, original, size)
 
-    @router.post('', status_code=201)
+    @router.post('', status_code=201, dependencies=marker)
     async def split(person_id: str, request: Request):
-        marker(request)
         manifest = person(person_id)
         if request.headers.get('content-type', '').split(';', 1)[0].lower() != 'multipart/form-data':
             raise HTTPException(415, 'Use the character sheet form.')
@@ -179,9 +183,8 @@ def reference_set_routes(library, studio):
             return FileResponse(path, media_type=mime)
         return FileResponse(folder / f'{view}.png', media_type='image/png')
 
-    @router.post('/{set_id}/cast')
-    def cast(person_id: str, set_id: UUID, form: CastSet, request: Request):
-        marker(request)
+    @router.post('/{set_id}/cast', dependencies=marker)
+    def cast(person_id: str, set_id: UUID, form: CastSet):
         manifest = person(person_id)
         _, paths = reference_pair(library, person_id, set_id, form.mode)
         result = caster.send(form.film_id, [(manifest, paths)])

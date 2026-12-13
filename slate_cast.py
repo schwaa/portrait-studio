@@ -1,13 +1,15 @@
 """Copy person snapshots into an existing Slate film using its native API."""
 
-from contextlib import contextmanager
+import json
 from typing import Annotated
 from urllib.error import HTTPError
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from studio_edits import TRANSPORT_ERRORS, StudioEditError
+from http_guards import require_marker
+from provider_http import StudioEditError
+from studio_client import casting_studio_errors
 
 FilmID = Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{1,128}$')]
 
@@ -21,23 +23,6 @@ def actor_id(person_id):
     return 'portrait-studio-' + person_id
 
 
-@contextmanager
-def studio_errors():
-    try:
-        yield
-    except HTTPError as error:
-        error.close()
-        if error.code == 404:
-            raise HTTPException(404, 'The film or Studio casting endpoint is no longer available.') from error
-        if error.code in {401, 403}:
-            raise HTTPException(502, 'Studio rejected the configured connection.') from error
-        raise HTTPException(502, 'Studio rejected the transfer. Check the film before retrying.') from error
-    except StudioEditError as error:
-        raise HTTPException(502, str(error)) from error
-    except TRANSPORT_ERRORS as error:
-        raise HTTPException(502, 'Could not reach Studio. Check the film before retrying.') from error
-
-
 class SlateCaster:
     def __init__(self, studio):
         self.studio = studio
@@ -47,7 +32,7 @@ class SlateCaster:
         return '/api/slate/projects/' + film_id
 
     def _read(self, film_id):
-        film = self.studio.film(self._path(film_id))
+        film = self.studio.get_json(self._path(film_id), limit=16 * 1024 * 1024)
         if (film.get('id') != film_id or not isinstance(film.get('name'), str)
                 or not isinstance(film.get('updatedAt'), str) or not film['updatedAt']
                 or not isinstance(film.get('characters'), list)
@@ -60,7 +45,7 @@ class SlateCaster:
         return {row['id'] for row in film['characters'] if isinstance(row.get('id'), str)}
 
     def preview(self, film_id, manifests):
-        with studio_errors():
+        with casting_studio_errors():
             film = self._read(film_id)
         existing = self._actor_ids(film)
         return {'film': film['name'], 'existing': [row['name'] for row in film['characters']
@@ -77,7 +62,7 @@ class SlateCaster:
         }
 
     def send(self, film_id, people):
-        with studio_errors():
+        with casting_studio_errors():
             film = self._read(film_id)
             snapshots = {}
             for attempt in range(2):
@@ -93,7 +78,9 @@ class SlateCaster:
                 if not additions:
                     return {'film': film['name'], 'added': []}
                 try:
-                    self.studio.save_film(self._path(film_id), film | {'characters': [*film['characters'], *additions]})
+                    with self.studio.open(self._path(film_id), json.dumps(film | {'characters': [*film['characters'], *additions]}).encode(),
+                                          'application/json', method='PUT') as response:
+                        response.read()
                     return {'film': film['name'], 'added': [actor['name'] for actor in additions]}
                 except HTTPError as error:
                     if error.code != 409:
@@ -111,10 +98,8 @@ def casting_routes(person, resolve_photo, studio):
     router = APIRouter(prefix='/api/people/{person_id}')
     caster = SlateCaster(studio)
 
-    @router.post('/cast')
-    def cast(person_id: str, selection: CastInput, request: Request):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use the Portrait Studio character page.')
+    @router.post('/cast', dependencies=[Depends(require_marker('Use the Portrait Studio character page.'))])
+    def cast(person_id: str, selection: CastInput):
         manifest = person(person_id)
         if len(set(selection.photos)) != len(selection.photos):
             raise HTTPException(400, 'Select each reference photo only once.')

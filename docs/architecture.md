@@ -44,8 +44,24 @@ Expose the same character, look, reference image, and edit-job operations to bot
 
 Profile traits and look-specific overrides are local library metadata outside the strict v1 person-package folder. Keep saved workflow revisions and provider job metadata local as well; exports remain portable snapshots.
 
-Back up the app’s data directory as a unit, including the library’s sibling folders for looks, reference sets, settings, jobs, training records, and shows. A person package is an interchange copy, not a full backup. It omits local traits, provider settings, show plans, and weights.
+Back up the library directory and every sibling folder beside it. User data: the library (person packages), `{name}-edits` (saved looks, profiles, and the default photo), `{name}-reference-sets` (character sheets and crops), `{name}-shows` (episode plans), `{name}-training` (LoRA records and weights), `{name}-workflows` (the ComfyUI endpoint and presets), and `{name}-vision/settings.json` (the vision server and model). Disposable, and safe to leave out of a long-term backup: the vision queue in `{name}-vision/queue.sqlite3`, `{name}-batches` (batch queue), `{name}-video-uploads` (temporary clips removed after a short TTL), and `{name}-reference-sets/.staging` (an in-progress sheet split). A person package is an interchange copy, not a full backup. It omits local traits, provider settings, show plans, and weights.
 
 Slate casting builds a snapshot from the person's package metadata and selected library photos or looks. It uploads the stills through Slate's own API, front reference first, and appends a cast entry with a stable character ID. Repeating a cast leaves that snapshot alone. Film writes submit the loaded `updatedAt`; on `409`, the connector re-reads the film and reapplies only the append once. Subsequent library edits do not change the film. LoRA files are separate, tagged with their base model, and never included in the package.
 
 Show plans are local JSON files beside the library. Each links existing Studio film IDs and stores recurring character IDs plus episode-specific guests and exclusions. Preview is read-only. Send uses the previewed plan revision and appends the missing people in a single film write; changing a plan only changes future previews and never removes existing film actors.
+
+## Frontend events
+
+Character-page scripts share `studio.view`, helpers hung off `studio`, and `showProfile` (registered with `onShowProfile` from `character.js`, called by `photos.js`). Cross-file notifications use these CustomEvents (`event.detail`):
+
+| Event | Dispatched by | Heard by | Detail |
+| --- | --- | --- | --- |
+| `character-selected` | `character.js` after the person loads | `photos.js`, `reference-sets.js`, `training.js` | Person fields plus `defaultPhoto` and `requestedPhoto` |
+| `character-photo-selected` | `photos.js` when the selected photo changes | `character.js`, `reference-sets.js` | Photo `{id, url, label, look?}` |
+| `character-video-frame-saved` | `video-frames.js` after saving a frame onto a character | `jobs.js` | The new job |
+| `create-character-video-frame` | `video-frames.js` from the library create dialog | `library.js` | `File` still to use as the canonical portrait |
+| `character-sheet-options` | `jobs.js` after the edits listing loads | `reference-sets.js` | `{workflows, latest}` |
+| `character-sheet-submitted` | `reference-sets.js` after a sheet generate request | `jobs.js` | The submitted job |
+| `character-sheet-update` | `jobs.js` when a sheet job changes | `reference-sets.js` | The updated job |
+
+`photos.js` owns the rail and default photo, `jobs.js` job cards and visible-tab polling, `upscale.js` the upscale dialog, `cast.js` both cast dialogs, and `edits.js` the edit form and outfit gallery. `ui.js` `renderNav()` fills each page’s empty `<nav>`.

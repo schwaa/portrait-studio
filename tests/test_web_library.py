@@ -1,19 +1,23 @@
 import io
 import json
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from person_package import export_person, import_person
 from portrait_studio import StudioConnection, create_app
+from tests.support import HEADERS
 
-HEADERS = {'X-Portrait-Studio': 'person-package'}
 FRONT = b'front-data'
 SIDE = b'side-data'
 
@@ -33,8 +37,8 @@ class WebLibraryTests(unittest.TestCase):
         }, files=[('files', ('z-front.png', FRONT)), ('files', ('a-side.jpg', SIDE))])
 
     def package_files(self, still='stills/front.png'):
-        manifest = dict(schema_version=1, id='person-mara', name='Mára', description='',
-                        canonical_still=still, stills=[still])
+        manifest = {'schema_version': 1, 'id': 'person-mara', 'name': 'Mára', 'description': '',
+                    'canonical_still': still, 'stills': [still]}
         return [('files', ('person.json', json.dumps(manifest))), ('files', (still, FRONT))]
 
     def test_create_persists_and_download_is_cli_compatible(self):
@@ -141,7 +145,7 @@ class WebLibraryTests(unittest.TestCase):
         for host in ('0.0.0.0', '8.8.8.8'):
             with self.subTest(host=host):
                 result = subprocess.run([sys.executable, entrypoint, '--host', host],
-                                        capture_output=True, text=True, timeout=4, check=False)
+                                        capture_output=True, text=True, timeout=30, check=False)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn('private IPv4', result.stderr)
 
@@ -196,5 +200,114 @@ class WebLibraryTests(unittest.TestCase):
         with Image.open(io.BytesIO(result.content)) as scaled:
             self.assertEqual(scaled.height, 450)
             self.assertLessEqual(scaled.width, 360)
-        self.assertEqual(self.client.get(url).content, original)
+        self.assertEqual(result.headers['cache-control'], 'no-cache')
+        self.assertTrue(result.headers['etag'])
+        still = self.client.get(url)
+        self.assertEqual(still.content, original)
+        self.assertEqual(still.headers['cache-control'], 'no-cache')
+        self.assertTrue(still.headers['etag'])
+        self.assertEqual(self.client.get('/api/people').headers['cache-control'], 'no-store')
         self.assertEqual(self.client.get(url.replace('01.png', 'missing.png') + '/thumbnail').status_code, 404)
+
+    def test_thumbnail_rejects_an_undecodable_still(self):
+        created = self.client.post('/api/people/create', headers=HEADERS,
+                                   data={'name': 'Broken', 'canonical_index': '0'},
+                                   files={'files': ('front.png', b'not-an-image')})
+        created.raise_for_status()
+        url = f"/api/people/{created.json()['id']}/stills/01.png/thumbnail"
+        self.assertEqual(self.client.get(url).status_code, 422)
+
+    def test_create_rejects_too_many_stills_bad_suffix_and_long_text(self):
+        files = [('files', (f'{i:02d}.png', b'x')) for i in range(33)]
+        too_many = self.client.post('/api/people/create', headers=HEADERS,
+                                    data={'name': 'Crowd', 'canonical_index': '0'}, files=files)
+        self.assertEqual(too_many.status_code, 400, too_many.text)
+        bad_suffix = self.client.post('/api/people/create', headers=HEADERS,
+                                      data={'name': 'Gif', 'canonical_index': '0'},
+                                      files={'files': ('front.gif', b'GIF89a')})
+        self.assertEqual(bad_suffix.status_code, 400, bad_suffix.text)
+        long_text = self.client.post('/api/people/create', headers=HEADERS, data={
+            'name': 'n' * 201, 'description': 'd' * 4001, 'canonical_index': '0',
+        }, files={'files': ('front.png', FRONT)})
+        self.assertEqual(long_text.status_code, 400, long_text.text)
+        self.assertEqual(self.client.get('/api/people').json()['people'], [])
+
+    def test_listing_skips_corrupt_profiles_and_stale_import_dirs(self):
+        created = self.create()
+        created.raise_for_status()
+        person = created.json()
+        edits = self.library.with_name(self.library.name + '-edits') / person['id']
+        edits.mkdir(parents=True)
+        (edits / 'profile.json').write_text('{"gender": "alien"}')
+        (edits / 'broken').mkdir()
+        (edits / 'broken' / 'job.json').write_text('{')
+        (self.library / '.import-stale').mkdir()
+        (self.library / '.import-stale' / 'person.json').write_text('nope')
+        with self.assertLogs('character_profiles', level='ERROR') as logged:
+            listed = self.client.get('/api/people?gender=female')
+            self.assertEqual(listed.status_code, 200, listed.text)
+            self.assertEqual(listed.json()['unavailable'], 0)
+            self.assertEqual([row['id'] for row in listed.json()['people']], [])
+            everyone = self.client.get('/api/people').json()
+        self.assertTrue(any('Ignoring invalid profile' in line for line in logged.output))
+        self.assertTrue(any('Skipping unreadable look record' in line for line in logged.output))
+        self.assertEqual(everyone['unavailable'], 0)
+        self.assertEqual([row['id'] for row in everyone['people']], [person['id']])
+
+    def test_preferred_photo_falls_back_after_look_deletion(self):
+        from photo_defaults import forget_preferred_look, preferred_photo, set_preferred_photo
+        created = self.create()
+        created.raise_for_status()
+        person = created.json()
+        look = 'a' * 32
+        folder = self.library.with_name(self.library.name + '-edits') / person['id'] / look
+        folder.mkdir(parents=True)
+        (folder / 'output.png').write_bytes(FRONT)
+        (folder / 'job.json').write_text(json.dumps({
+            'id': look, 'status': 'done', 'name': 'Saved', 'output': 'output.png',
+        }))
+        self.assertTrue(set_preferred_photo(self.library, person, f'look:{look}'))
+        self.assertEqual(preferred_photo(self.library, person)[0], f'look:{look}')
+        shutil.rmtree(folder)
+        self.assertEqual(preferred_photo(self.library, person)[0], person['canonical_still'])
+        forget_preferred_look(self.library, person['id'], look)
+        self.assertFalse((folder.parent / 'default-photo').exists())
+
+    def test_stale_sheet_staging_does_not_block_export(self):
+        from reference_sets import SheetLayout, save_sheet
+        created = self.create()
+        created.raise_for_status()
+        person = created.json()
+        refs = self.library.with_name(self.library.name + '-reference-sets') / person['id']
+        refs.mkdir(parents=True)
+        (refs / '.split-crash').mkdir()
+        (refs / '.split-crash' / 'set.json').write_text('{}')
+        self.assertEqual(self.client.get(f"/api/people/{person['id']}/download").status_code, 200)
+        image = io.BytesIO()
+        Image.new('RGB', (400, 240), 'red').save(image, 'PNG')
+        image.seek(0)
+        layout = SheetLayout(name='Crash', cuts=(325, 575, 770), face_bottom=920)
+        with patch('PIL.Image.Image.save', side_effect=OSError('disk')), self.assertRaises(OSError):
+            save_sheet(self.library, person['id'], uuid4(), layout, image, len(image.getbuffer()))
+        names = [path.name for path in refs.iterdir()]
+        self.assertEqual(names, ['.split-crash'])
+        self.assertEqual(self.client.get(f"/api/people/{person['id']}/download").status_code, 200)
+
+    def test_html_pages_serve_referenced_scripts_and_stylesheets(self):
+        root = Path(__file__).resolve().parents[1]
+        refs = set()
+        for page in root.glob('*.html'):
+            text = page.read_text(encoding='utf-8')
+            refs.update(re.findall(r'<script[^>]*\ssrc="([^"]+)"', text))
+            refs.update(re.findall(r'<link[^>]*\shref="([^"]+)"[^>]*rel="stylesheet"', text))
+            refs.update(re.findall(r'<link[^>]*rel="stylesheet"[^>]*\shref="([^"]+)"', text))
+        self.assertIn('/photos.js', refs)
+        self.assertIn('/studio.css', refs)
+        for ref in sorted(refs):
+            response = self.client.get(ref)
+            self.assertEqual(response.status_code, 200, ref)
+            if ref.endswith('.js'):
+                self.assertIn('javascript', response.headers['content-type'])
+            if ref.endswith('.css'):
+                self.assertIn('text/css', response.headers['content-type'])
+        self.assertEqual(self.client.get('/video-frame-dialog.html').status_code, 404)

@@ -2,8 +2,6 @@
 
 (() => {
   const labels = {'close-up': 'Face close-up', front: 'Full-body front', side: 'Side', back: 'Back'};
-  const pairs = {dialogue: ['close-up', 'front'], wide: ['front', 'side']};
-  const marker = {'X-Portrait-Studio': 'person-package'};
   const splitDialog = byId('sheet-split-dialog');
   const splitForm = byId('sheet-split-form');
   const splitButton = splitForm.querySelector('button[type=submit]');
@@ -13,9 +11,6 @@
   const bottom = splitForm.elements.face_bottom;
   const file = splitForm.elements.file;
   const list = byId('saved-reference-set');
-  const castDialog = byId('reference-cast-dialog');
-  const castForm = byId('reference-cast-form');
-  const castButton = castForm.querySelector('button[type=submit]');
   const generateDialog = byId('sheet-generate-dialog');
   const generateForm = byId('sheet-generate-form');
   const generateButton = generateForm.querySelector('button[type=submit]');
@@ -24,7 +19,6 @@
   let recropSource;
   let sheetJob;
   let submitting = false;
-  const castNotice = byId('reference-cast-notice');
   let person;
   let photo;
   let sheets = [];
@@ -33,19 +27,9 @@
   let previewVersion = 0;
   let loaded = false;
   let saving = false;
-  let casting = false;
 
-  function endpoint() { return `/api/people/${encodeURIComponent(person.id)}/reference-sets`; }
-
-  async function api(path, body) {
-    const options = body === undefined ? undefined : {method: 'POST',
-      headers: body instanceof FormData ? marker : {...marker, 'Content-Type': 'application/json'},
-      body: body instanceof FormData ? body : JSON.stringify(body)};
-    const response = await fetch(path, options);
-    const result = await response.json();
-    if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not complete the request.');
-    return result;
-  }
+  function endpoint() { return `${personEndpoint(person.id)}/reference-sets`; }
+  function publish() { studio.person = person; studio.sheets = sheets; }
 
   function tile(content, label, key) {
     const figure = node('figure');
@@ -54,7 +38,7 @@
     return figure;
   }
 
-  const canvases = Object.keys(labels).map(key => node('canvas'));
+  const canvases = Object.keys(labels).map(() => node('canvas'));
   byId('sheet-crops').append(...Object.keys(labels).map((key, i) => tile(canvases[i], labels[key], key)));
   const cuts = () => cutInputs.map(input => Number(input.value));
 
@@ -151,7 +135,7 @@
     image.alt = '';
     return tile(image, `${position ? `${position}. ` : ''}${labels[key]}`, key);
   }
-
+  studio.setTile = setTile;
 
   byId('adjust-reference-crops').addEventListener('click', () => {
     const set = sheets.find(item => item.id === list.value);
@@ -185,9 +169,8 @@
     generationControls();
     generateNotice.textContent = 'Submitting the default photo to ComfyUI…';
     try {
-      const id = [...crypto.getRandomValues(new Uint8Array(16))].map(n => n.toString(16).padStart(2, '0')).join('');
-      const result = await api(`/api/people/${encodeURIComponent(person.id)}/edits/generate-sheet`,
-        {id, workflow: generateForm.elements.workflow.value});
+      const result = await api(`${personEndpoint(person.id)}/edits/generate-sheet`,
+        {method: 'POST', body: {id: randomId(), workflow: generateForm.elements.workflow.value}});
       document.dispatchEvent(new CustomEvent('character-sheet-submitted', {detail: result}));
       if (['queued', 'running'].includes(result.status)) generateDialog.close();
       else if (result.error) generateNotice.textContent = result.error;
@@ -212,6 +195,7 @@
     else if (job.reference_set) {
       try {
         sheets = await api(endpoint());
+        publish();
         updateSets(job.reference_set);
         referenceNotice.textContent = 'Krea2 sheet and four crops saved. The default photo has not changed.';
       } catch (error) { referenceNotice.textContent = error.message; }
@@ -245,62 +229,25 @@
     splitButton.disabled = true;
     splitNotice.textContent = 'Saving the sheet and four crops…';
     try {
-      const result = await api(endpoint(), data);
+      const result = await api(endpoint(), {method: 'POST', body: data});
       sheets.unshift(result);
+      publish();
       updateSets(result.id);
       if (splitDialog.open) splitDialog.close();
-      byId('reference-notice').textContent = 'Reference set saved. The default photo has not changed.';
+      referenceNotice.textContent = 'Reference set saved. The default photo has not changed.';
       byId('reference-sets-panel').scrollIntoView({block: 'start'});
     } catch (error) { splitNotice.textContent = error.message; }
     finally { saving = false; splitButton.disabled = !loaded; }
-  });
-
-  let castSet;
-  function drawPair() {
-    const pair = pairs[castForm.elements.mode.value];
-    byId('reference-cast-pair').replaceChildren(...pair.map((key, i) => setTile(castSet, key, i + 1)));
-    castButton.disabled = casting || !castForm.elements.film.value;
-  }
-
-  byId('open-reference-cast').addEventListener('click', async () => {
-    if (casting) return;
-    castSet = sheets.find(item => item.id === list.value);
-    if (!castSet) return;
-    castForm.reset();
-    castForm.elements.film.replaceChildren(new Option('Choose a film', ''));
-    byId('reference-cast-name').textContent = `${person.name} · ${castSet.name}`;
-    castNotice.textContent = 'Loading films…';
-    drawPair();
-    castDialog.showModal();
-    try {
-      const films = await api('/api/studio/films');
-      if (!castDialog.open) return;
-      castForm.elements.film.append(...films.map(film => new Option(film.name, film.id)));
-      castNotice.textContent = films.length ? '' : 'Create a film in Imagination Studio first.';
-    } catch (error) { castNotice.textContent = error.message; }
-  });
-
-  castForm.addEventListener('change', drawPair);
-  castForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (castButton.disabled) return;
-    casting = true;
-    castButton.disabled = true;
-    castNotice.textContent = 'Copying references to Imagination Studio…';
-    try {
-      const result = await api(`${endpoint()}/${castSet.id}/cast`, {film_id: castForm.elements.film.value, mode: castForm.elements.mode.value});
-      castNotice.textContent = result.status === 'already_cast' ? `Already in ${result.film}. Existing cast was not changed.` : `Cast in ${result.film}.`;
-    } catch (error) { castNotice.textContent = error.message; }
-    finally { casting = false; castButton.disabled = !castForm.elements.film.value; }
   });
 
   list.addEventListener('change', redrawSaved);
   document.addEventListener('character-photo-selected', event => { photo = event.detail; });
   document.addEventListener('character-selected', async event => {
     person = event.detail;
-    if (!person) return;
+    publish();
     try {
       sheets = await api(endpoint());
+      publish();
       const params = new URLSearchParams(location.search);
       const requested = params.get('sheet');
       const batch = params.get('batch');
@@ -314,7 +261,6 @@
           link.hidden = false;
         }
       }
-    }
-    catch (error) { byId('reference-notice').textContent = error.message; }
+    } catch (error) { referenceNotice.textContent = error.message; }
   });
 })();

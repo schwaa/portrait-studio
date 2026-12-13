@@ -3,3 +3,7 @@
 url = ""
 # Use "none" for a Studio that allows keyless access on a trusted private LAN.
 auth = "required"
+# When auth is "required", set the access key in the environment, not in this file:
+#   IMAGINATION_STUDIO_ACCESS_KEY
+# The process reads that variable at startup. Remote keys are sent only over HTTPS;
+# literal loopback (127.0.0.1 or ::1) may use plain HTTP.

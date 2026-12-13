@@ -10,7 +10,7 @@
   <script src="/video-frames.js" defer></script>
 </head>
 <body>
-  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"><a href="/" aria-current="page">Library</a><a href="/batches">Batches</a><a href="/planner">Episodes</a><a href="/workflows">Workflows</a><a href="/vision">Vision</a><a href="/studio">Connection</a></nav></header>
+  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"></nav></header>
   <main class="shell library-shell">
     <div class="library-heading">
       <div><h1>Character library</h1><p>Find a character, browse their looks, and cast them in your next film.</p></div>
@@ -38,7 +38,7 @@
           <p id="result-count" role="status">Loading library…</p>
           <label class="sort-control">Sort <select id="sort-by" aria-label="Sort characters"><option value="name">Name A–Z</option><option value="name-desc">Name Z–A</option></select></label>
         </div>
-        <div class="filter-chips" id="active-filters" aria-label="Active filters" hidden></div>
+        <div class="filter-chips" id="active-filters" role="group" aria-label="Active filters" hidden></div>
         <p id="empty" class="empty-state" hidden></p>
         <ul class="people" id="people"></ul>
         <nav id="pagination" class="pagination" aria-label="Result pages" hidden>

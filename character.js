@@ -10,8 +10,7 @@ let profileBaseline;
 const descriptionForm = byId('description-form');
 const descriptionDialog = byId('description-dialog');
 const descriptionText = byId('description');
-const personApi = `/api/people/${location.pathname.split('/').at(-1)}`;
-const headers = {'X-Portrait-Studio': 'person-package', 'Content-Type': 'application/json'};
+const personApi = personEndpoint();
 const analyzeButton = byId('analyze-photo');
 const analyzeNotice = byId('analyze-photo-status');
 let selectedForVision;
@@ -24,12 +23,6 @@ document.addEventListener('character-photo-selected', ({detail: photo}) => {
   analyzeNotice.textContent = '';
 });
 
-async function visionRequest(url, options) {
-  const response = await fetch(url, options);
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.detail || 'Could not check Vision analysis.');
-  return result;
-}
 
 analyzeButton.addEventListener('click', async () => {
   const photo = selectedForVision;
@@ -39,9 +32,9 @@ analyzeButton.addEventListener('click', async () => {
   analyzeButton.disabled = true;
   analyzeNotice.textContent = 'Queued for Vision…';
   try {
-    await visionRequest(endpoint, {method: 'POST', headers, body: JSON.stringify({photo: photo.id})});
+    await api(endpoint, {method: 'POST', body: {photo: photo.id}});
     while (ticket === visionTicket) {
-      const result = await visionRequest(statusUrl);
+      const result = await api(statusUrl);
       if (ticket !== visionTicket) return;
       if (result.status === 'done') {
         showDescription(result.description);
@@ -87,10 +80,8 @@ descriptionForm.addEventListener('submit', async event => {
   const button = descriptionForm.querySelector('button');
   button.disabled = true;
   try {
-    const response = await fetch(`${personApi}/description`, {method: 'PUT', headers,
-      body: JSON.stringify({description: descriptionForm.elements.description.value})});
-    if (!response.ok) throw new Error('Could not save the description.');
-    showDescription((await response.json()).description);
+    const result = await api(`${personApi}/description`, {method: 'PUT', body: {description: descriptionForm.elements.description.value}});
+    showDescription(result.description);
     descriptionDialog.close();
   } catch (error) {
     byId('description-notice').textContent = error.message;
@@ -107,7 +98,7 @@ function renderProfile(profile) {
   }));
 }
 
-async function showProfile(person, look) {
+onShowProfile(async (person, look) => {
   const version = ++profileVersion;
   profileLook = look;
   profileUrl = `/api/people/${encodeURIComponent(person.id)}${look ? `/edits/${look.id}` : ''}/profile`;
@@ -119,9 +110,7 @@ async function showProfile(person, look) {
   try {
     let profile = look?.profile;
     if (!look) {
-      const response = await fetch(profileUrl);
-      if (!response.ok) throw new Error('Could not load character profile.');
-      profile = await response.json();
+      profile = await api(profileUrl);
     }
     if (version !== profileVersion) return;
     profileBaseline = profile;
@@ -131,7 +120,7 @@ async function showProfile(person, look) {
   } catch (error) {
     if (version === profileVersion) byId('profile-summary').textContent = error.message;
   }
-}
+});
 
 profileForm.addEventListener('submit', async event => {
   event.preventDefault();
@@ -140,10 +129,7 @@ profileForm.addEventListener('submit', async event => {
   try {
     const values = Object.fromEntries(Object.keys(profileLabels).filter(key => profileForm.elements[key].value !== profileBaseline[key])
       .map(key => [key, profileForm.elements[key].value]));
-    const response = await fetch(profileUrl, {method: 'PUT',
-      headers, body: JSON.stringify(values)});
-    if (!response.ok) throw new Error('Could not save character profile.');
-    const result = await response.json();
+    const result = await api(profileUrl, {method: 'PUT', body: values});
     if (version !== profileVersion) return;
     if (profileLook) profileLook.profile = result.profile;
     profileBaseline = profileLook ? result.profile : result;
@@ -165,9 +151,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   byId('back-library').href = library.size ? `/?${library}` : '/';
   const notice = byId('character-notice');
   try {
-    const response = await fetch(personApi);
-    if (!response.ok) throw new Error('Character not available.');
-    const data = await response.json();
+    const data = await api(personApi);
     profileOptions = data.profile_options;
     const person = data.person;
     byId('person-name').textContent = person.name;

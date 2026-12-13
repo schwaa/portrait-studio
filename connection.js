@@ -1,8 +1,10 @@
-const url = document.getElementById('url');
-const key = document.getElementById('key');
-const button = document.getElementById('test');
-const result = document.getElementById('result');
-const films = document.getElementById('films');
+'use strict';
+
+const url = byId('url');
+const key = byId('key');
+const button = byId('test');
+const result = byId('result');
+const films = byId('films');
 
 const messages = {
   not_configured: 'Studio not configured. Set studio.url in config.toml and restart Portrait Studio.',
@@ -15,13 +17,7 @@ const messages = {
   unexpected_response: 'Studio did not return a valid Slate film list.',
 };
 
-async function readJson(path, options) {
-  const response = await fetch(path, options);
-  if (!response.ok) throw new Error('Portrait Studio request failed');
-  return response.json();
-}
-
-readJson('/api/studio/config').then(config => {
+api('/api/studio/config').then(config => {
   url.textContent = config.url || 'Not configured';
   key.textContent = config.auth === 'none' ? 'Not used' : config.key_configured ? 'Configured' : 'Not configured';
   if (!config.url) result.textContent = messages.not_configured;
@@ -37,16 +33,10 @@ button.addEventListener('click', async () => {
   films.hidden = true;
   films.replaceChildren();
   try {
-    const check = await readJson('/api/studio/test', {
-      method: 'POST', headers: {'X-Portrait-Studio': 'connection-test'},
-    });
+    const check = await api('/api/studio/test', {method: 'POST', marker: 'connection-test'});
     if (check.status === 'connected') {
       result.textContent = check.films.length ? 'Connected — Slate films' : 'Connected — no Slate films yet.';
-      for (const film of check.films) {
-        const item = document.createElement('li');
-        item.textContent = film.name;
-        films.append(item);
-      }
+      for (const film of check.films) films.append(node('li', film.name));
       films.hidden = !check.films.length;
     } else {
       result.textContent = messages[check.status] || 'Could not test the connection.';

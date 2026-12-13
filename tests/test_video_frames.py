@@ -1,23 +1,22 @@
 import io
+import os
 import shutil
 import subprocess
-import tempfile
+import time
 import unittest
-from pathlib import Path
 
-from fastapi.testclient import TestClient
 from PIL import Image
 
-from portrait_studio import StudioConnection, create_app
-
-MARKER = {'X-Portrait-Studio': 'person-package'}
+import video_frames
+from portrait_studio import StudioConnection
+from tests.support import MARKER, app_client, temp_dir
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg is required for video frame tests')
 class VideoFrameTests(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.client = self.enterContext(TestClient(create_app(StudioConnection(), root / 'people'), base_url='http://localhost'))
+        root = temp_dir(self)
+        self.client = app_client(self, StudioConnection(), root / 'people')
         original = io.BytesIO()
         Image.new('RGB', (64, 64), 'green').save(original, 'PNG')
         self.original = original.getvalue()
@@ -89,3 +88,21 @@ class VideoFrameTests(unittest.TestCase):
         self.assertEqual(self.client.get(base).json()['default_photo'], 'stills/01.png')
         self.assertEqual(self.client.get(base + '/stills/01.png').content, frame.content)
         self.assertEqual(self.client.delete(f'{route}/{clip}', headers=MARKER).status_code, 204)
+
+    def test_oversize_expired_and_too_many_sessions_are_rejected(self):
+        self.assertEqual(self.upload(b'x' * (video_frames.MAX_CLIP + 1)).status_code, 413)
+        upload = self.upload()
+        self.assertEqual(upload.status_code, 201, upload.text)
+        clip = upload.json()['id']
+        found = list(self.video.parent.glob('*-video-uploads'))
+        self.assertEqual(len(found), 1)
+        (found[0] / clip / 'session.json').write_text('{')
+        self.assertEqual(self.client.get(f'{self.route}/{clip}/preview').status_code, 404)
+        fresh = self.upload()
+        self.assertEqual(fresh.status_code, 201, fresh.text)
+        fresh_folder = found[0] / fresh.json()['id']
+        os.utime(fresh_folder, (time.time() - video_frames.SESSION_TTL - 5,) * 2)
+        self.assertEqual(self.client.get(f"{self.route}/{fresh.json()['id']}/preview").status_code, 404)
+        for index in range(video_frames.MAX_SESSIONS):
+            (found[0] / f'{index:032x}').mkdir()
+        self.assertEqual(self.upload().status_code, 429)

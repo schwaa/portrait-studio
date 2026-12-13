@@ -89,10 +89,18 @@ For a series, open **Episode planner**. Create a show, choose recurring cast, ad
 
 For **Upscale photo**, register a single-image ComfyUI API graph as **Photo upscale**. The bundled [`portrait-upscale-2x.json`](workflows/portrait-upscale-2x.json) uses built-in nodes and Lanczos resizing; bind `1:image` and output `3`. It doubles the pixel dimensions without inventing detail. Select a photo or alternate on a character page, run the workflow, compare the original and output, then choose **Save as alternate** if you want to keep it. The default photo changes only if you explicitly make another photo the default.
 
-The standalone [Qwen Edit 2509 outfit preset](workflows/qwen-edit-2509-outfit.json) requires Qwen Edit 2509 weights and the ComfyUI `ClothesSegment` and `MaskBlur+` nodes. Register it as **Outfit** with `1:image` (person), `2:image` (outfit), `10:prompt` (modifier), `20:seed`, and `40` (output). The workflow strips the reference down to detected garments. It edits around the original outfit and limbs so coverage can change (for example, adding sleeves), then composites the edit back onto the original while excluding the detected face and hair. Use a clear, single-person photo and a reference that shows the outfit.
+The standalone [Qwen Edit 2509 outfit preset](workflows/qwen-edit-2509-outfit.json) is served by the running app the same way as the upscale starter, at `/workflows/qwen-edit-2509-outfit.json` (the upscale graph is `/workflows/portrait-upscale-2x.json`). It requires Qwen Edit 2509 weights and the ComfyUI `ClothesSegment` and `MaskBlur+` nodes. Register it as **Outfit** with `1:image` (person), `2:image` (outfit), `10:prompt` (modifier), `20:seed`, and `40` (output). The workflow strips the reference down to detected garments. It edits around the original outfit and limbs so coverage can change (for example, adding sleeves), then composites the edit back onto the original while excluding the detected face and hair. Use a clear, single-person photo and a reference that shows the outfit.
 
 
-Run the offline tests: `venv/bin/python -m unittest discover -s tests -v`.
+Check the tree without a helper script:
+
+```sh
+ruff check .
+python -m unittest discover -s tests
+for f in *.js; do node --check "$f"; done
+```
+
+With this checkout's environment: `venv/bin/ruff check .` and `venv/bin/python -m unittest discover -s tests -v`.
 
 The CI workflow runs the offline tests on Linux with Python 3.12 and FFmpeg. Tests use temporary libraries and local service fixtures, not real GPU providers.
 

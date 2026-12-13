@@ -8,23 +8,31 @@ import json
 import logging
 import sqlite3
 import time
-from contextlib import asynccontextmanager, closing, contextmanager
-from threading import Lock, RLock
-from urllib.error import HTTPError, URLError
+from contextlib import asynccontextmanager
+from urllib.error import HTTPError
 from urllib.request import Request
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request as WebRequest
+from fastapi import APIRouter, Depends, HTTPException
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
 from character_profiles import OPTIONS, Profile, edit_root, read_profile, write_profile
-from local_store import write_atomic
+from http_guards import require_marker
+from local_store import SqliteQueue, metadata_lock, sibling_root, write_atomic
+from looks import saved_look
 from person_package import MANIFEST, PackageError, read_person
-from workflow_settings import normalize_url
+from urls import normalize_url
 
 LOG = logging.getLogger(__name__)
 DEFAULTS = Profile().model_dump()
+_MARKER = [Depends(require_marker('Use Portrait Studio Vision settings.'))]
+
+
+def vision_origin(url):
+    return normalize_url(url.strip().rstrip('/').removesuffix('/v1'))
+
+
 PROMPT = ('Describe only the character’s visible physical appearance in one or two short sentences. '
           'Do not describe scene, backdrop, lighting, pose, expression, outfit, mood, or camera. '
           'Do not infer identity, ethnicity, age, or height. Set height to unknown. '
@@ -52,40 +60,27 @@ class VisionError(ValueError):
 class Vision:
     def __init__(self, library, opener):
         self.library = library
-        self.root = library.with_name(library.name + '-vision')
+        self.root = sibling_root(library, 'vision')
         self.opener = opener
-        self.metadata_lock = RLock()
-        self._init_lock = Lock()
-        self._initialized = False
+        self.queue = SqliteQueue(self.root / 'queue.sqlite3', '''
+            CREATE TABLE IF NOT EXISTS jobs (
+                id INTEGER PRIMARY KEY, person TEXT NOT NULL, kind TEXT NOT NULL, photo TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0,
+                due REAL NOT NULL DEFAULT 0, error TEXT, priority INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(person, kind, photo)
+            );
+            CREATE INDEX IF NOT EXISTS vision_queue_order ON jobs(status, id);
+            CREATE INDEX IF NOT EXISTS vision_photo_order ON jobs(person, kind, status, id);
+            CREATE TABLE IF NOT EXISTS manual (
+                person TEXT NOT NULL, target TEXT NOT NULL, field TEXT NOT NULL,
+                PRIMARY KEY(person, target, field)
+            );
+        ''')
         self.active = None
         self.cooldown = 0
 
-    @contextmanager
     def database(self):
-        with self._init_lock:
-            if not self._initialized:
-                self.root.mkdir(parents=True, exist_ok=True)
-                with closing(sqlite3.connect(self.root / 'queue.sqlite3')) as db:
-                    db.executescript('''
-                        CREATE TABLE IF NOT EXISTS jobs (
-                            id INTEGER PRIMARY KEY, person TEXT NOT NULL, kind TEXT NOT NULL, photo TEXT NOT NULL,
-                            status TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0,
-                            due REAL NOT NULL DEFAULT 0, error TEXT, priority INTEGER NOT NULL DEFAULT 0,
-                            UNIQUE(person, kind, photo)
-                        );
-                        CREATE INDEX IF NOT EXISTS vision_queue_order ON jobs(status, id);
-                        CREATE INDEX IF NOT EXISTS vision_photo_order ON jobs(person, kind, status, id);
-                        CREATE TABLE IF NOT EXISTS manual (
-                            person TEXT NOT NULL, target TEXT NOT NULL, field TEXT NOT NULL,
-                            PRIMARY KEY(person, target, field)
-                        );
-                    ''')
-                    if 'priority' not in {column[1] for column in db.execute('PRAGMA table_info(jobs)')}:
-                        db.execute('ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0')
-                self._initialized = True
-        with closing(sqlite3.connect(self.root / 'queue.sqlite3')) as db, db:
-            db.row_factory = sqlite3.Row
-            yield db
+        return self.queue.connect()
 
     def settings(self):
         try:
@@ -94,7 +89,7 @@ class Vision:
             return {'url': '', 'model': ''}
 
     def save_settings(self, form):
-        url = normalize_url(form.url.strip().rstrip('/').removesuffix('/v1'))
+        url = vision_origin(form.url)
         model = form.model.strip()
         if not url and model:
             raise HTTPException(400, 'Enter a server URL before choosing a model.')
@@ -120,7 +115,7 @@ class Vision:
             raise HTTPException(409, 'Set the server and model on the Vision page first.')
 
     def _request_jobs(self, targets, priority):
-        with self.metadata_lock, self.database() as db:
+        with metadata_lock, self.database() as db:
             db.executemany('''INSERT INTO jobs(person, kind, photo, priority) VALUES (?, ?, ?, ?)
                 ON CONFLICT(person, kind, photo) DO UPDATE SET
                     priority = CASE WHEN jobs.status = 'queued' THEN max(jobs.priority, excluded.priority) ELSE excluded.priority END,
@@ -148,13 +143,14 @@ class Vision:
             for record in (edit_root(self.library) / pid).glob('*/job.json'):
                 try:
                     look = json.loads(record.read_bytes())
-                except FileNotFoundError:
+                    if not (isinstance(look, dict) and saved_look(look)):
+                        continue
+                except (OSError, ValueError, RecursionError, KeyError, TypeError):
                     continue
-                if look['status'] == 'done' and look.get('name'):
-                    if self._has_traits(look.get('profile') or DEFAULTS):
-                        skipped += 1
-                    else:
-                        targets.append((pid, 'look', record.parent.name))
+                if self._has_traits(look.get('profile') or DEFAULTS):
+                    skipped += 1
+                else:
+                    targets.append((pid, 'look', record.parent.name))
         if targets:
             self._request_jobs(targets, 1)
         return {'queued': len(targets), 'skipped': skipped}
@@ -179,7 +175,7 @@ class Vision:
         self._request_jobs([(target['person'], target['kind'], target['photo'])], 2)
 
     def photo_status(self, person_id, photo):
-        with self.metadata_lock, self.database() as db:
+        with metadata_lock, self.database() as db:
             target, (_, person, look) = self._target(person_id, photo)
             job = db.execute('SELECT id, status, error FROM jobs WHERE person = :person AND kind = :kind AND photo = :photo',
                              target).fetchone()
@@ -227,7 +223,7 @@ class Vision:
                 if error.code == 400 and b'insufficient system resources' in error.read(4096).lower():
                     message = 'The vision server could not load this model: insufficient resources. Choose another model.'
             raise VisionError(message, retry=error.code in {408, 429} or error.code >= 500) from error
-        except (OSError, URLError, http.client.HTTPException) as error:
+        except (OSError, http.client.HTTPException) as error:
             raise VisionError('Vision server is unreachable or timed out.', retry=True) from error
         if len(body) > 1024 * 1024:
             raise VisionError('Vision server response was too large.')
@@ -283,16 +279,16 @@ class Vision:
                 return self.library / pid / job['photo'], person, None
             folder = edit_root(self.library) / pid / job['photo']
             look = json.loads((folder / 'job.json').read_bytes())
-            if look['status'] == 'done' and look.get('name'):
+            if isinstance(look, dict) and saved_look(look):
                 return folder / look['output'], person, look
-        except (PackageError, FileNotFoundError):
+        except (PackageError, OSError, ValueError, RecursionError, KeyError, TypeError):
             pass
         return None
 
     def _merge(self, job, description, traits):
         pid = job['person']
         target = job['photo'] if job['kind'] == 'look' else 'original'
-        with self.metadata_lock:
+        with metadata_lock:
             subject = self._subject(job)
             if not subject:
                 return 'skipped'
@@ -318,7 +314,7 @@ class Vision:
         now = time.time()
         if not settings['url'] or not settings['model'] or self.cooldown > now:
             return False
-        with self.metadata_lock, self.database() as db:
+        with metadata_lock, self.database() as db:
             job = db.execute('''SELECT * FROM jobs AS ready
                 WHERE status = 'queued' AND due <= ? AND (kind != 'original' OR NOT EXISTS (
                     SELECT 1 FROM jobs AS earlier WHERE earlier.person = ready.person AND earlier.kind = 'original'
@@ -380,25 +376,19 @@ def vision_routes(vision):
 
     router = APIRouter(lifespan=lifespan)
 
-    def marker(request):
-        if request.headers.get('X-Portrait-Studio') != 'person-package':
-            raise HTTPException(403, 'Use Portrait Studio Vision settings.')
-
     @router.get('/api/settings/vision')
     def status():
         return vision.settings() | {'queue': vision.counts()}
 
-    @router.put('/api/settings/vision')
-    def configure(form: VisionSettings, request: WebRequest):
-        marker(request)
+    @router.put('/api/settings/vision', dependencies=_MARKER)
+    def configure(form: VisionSettings):
         result = vision.save_settings(form)
         vision.retry()
         return result
 
-    @router.post('/api/settings/vision/test')
-    def test(form: VisionSettings, request: WebRequest):
-        marker(request)
-        url = normalize_url(form.url.strip().rstrip('/').removesuffix('/v1'))
+    @router.post('/api/settings/vision/test', dependencies=_MARKER)
+    def test(form: VisionSettings):
+        url = vision_origin(form.url)
         if not url:
             raise HTTPException(400, 'Enter a vision server URL.')
         try:
@@ -406,20 +396,17 @@ def vision_routes(vision):
         except VisionError as error:
             raise HTTPException(502, str(error)) from error
 
-    @router.post('/api/settings/vision/retry')
-    def retry(request: WebRequest):
-        marker(request)
+    @router.post('/api/settings/vision/retry', dependencies=_MARKER)
+    def retry():
         vision.retry()
         return {'queue': vision.counts()}
 
-    @router.post('/api/settings/vision/backfill', status_code=202)
-    def backfill(request: WebRequest):
-        marker(request)
+    @router.post('/api/settings/vision/backfill', status_code=202, dependencies=_MARKER)
+    def backfill():
         return vision.backfill()
 
-    @router.post('/api/people/{person_id}/vision', status_code=202)
-    def analyze_now(person_id: str, form: VisionPhoto, request: WebRequest):
-        marker(request)
+    @router.post('/api/people/{person_id}/vision', status_code=202, dependencies=_MARKER)
+    def analyze_now(person_id: str, form: VisionPhoto):
         vision.analyze_now(person_id, form.photo)
         return {'status': 'queued'}
 

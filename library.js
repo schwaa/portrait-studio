@@ -52,10 +52,7 @@ byId('vision-backfill').addEventListener('click', async event => {
   notice.hidden = false;
   notice.textContent = 'Checking the full library for untagged photos…';
   try {
-    const response = await fetch('/api/settings/vision/backfill', {method: 'POST',
-      headers: {'X-Portrait-Studio': 'person-package'}});
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || 'Could not start Vision backfill.');
+    const result = await api('/api/settings/vision/backfill', {method: 'POST'});
     notice.textContent = result.queued
       ? `${result.queued} queued · ${result.skipped} already tagged. Results become searchable as they finish. `
       : `Nothing to queue · ${result.skipped} already tagged. `;
@@ -164,9 +161,7 @@ async function loadPeople(params, targetPage, restore = false) {
   request.set('limit', pageSize);
   resultPane.setAttribute('aria-busy', 'true');
   try {
-    const response = await fetch(`/api/people?${request}`, {signal: controller.signal});
-    if (!response.ok) throw new Error('Could not load the library. Try searching again.');
-    const library = await response.json();
+    const library = await api(`/api/people?${request}`, {signal: controller.signal});
     if (pending !== controller) return;
     if (!profileOptions) {
       profileOptions = library.profile_options;
@@ -300,13 +295,10 @@ async function send(form, route, body) {
   button.disabled = true;
   notice.textContent = 'Saving…';
   try {
-    const response = await fetch(route, {method: 'POST', headers: {'X-Portrait-Studio': 'person-package'}, body});
-    const result = await response.json();
-    if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not save the character.');
+    const result = await api(route, {method: 'POST', body});
     location.assign(characterUrl(result.id));
   } catch (error) {
     notice.textContent = error.message;
-  } finally {
     button.disabled = false;
   }
 }

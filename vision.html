@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Vision Settings · Portrait Studio</title>
   <link rel="stylesheet" href="/studio.css">
+  <script src="/ui.js" defer></script>
   <script src="/vision.js" defer></script>
 </head>
 <body>
-  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"><a href="/">Library</a><a href="/planner">Episodes</a><a href="/workflows">Workflows</a><a href="/vision" aria-current="page">Vision</a><a href="/studio">Connection</a></nav></header>
+  <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"></nav></header>
   <main class="shell">
     <h1>Vision settings</h1>
     <p>Describe characters and fill missing search traits as new photos arrive.</p>
@@ -27,7 +28,7 @@
       <div class="detail-heading"><h2 id="queue-title">Photo analysis queue</h2><button id="retry-vision" class="secondary" type="button" disabled>Retry waiting and failed</button></div>
       <p id="queue-summary" class="hint">Loading queue…</p>
       <p id="queue-error" class="hint" hidden></p>
-      <p class="hint">New photos are available immediately. Completed analysis fills blanks without changing your edits. Existing library photos are not scanned retroactively.</p>
+      <p class="hint">New photos are available immediately. Completed analysis fills blanks without changing your edits. Use Fill missing traits on the library page to queue photos that arrived before Vision was configured.</p>
     </section>
   </main>
 </body>

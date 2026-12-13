@@ -1,6 +1,5 @@
 'use strict';
 
-const marker = {'X-Portrait-Studio': 'person-package'};
 const collator = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
 const picture = /\.(png|jpe?g|webp)$/i;
 const importer = byId('batch-import');
@@ -28,19 +27,6 @@ const sheetLabels = {'close-up': 'Face close-up', front: 'Full-body front', side
 let lastBatchError = false;
 let batch;
 let shown = 40;
-
-async function api(path, method = 'GET', body) {
-  const headers = {...marker};
-  if (body !== undefined && !(body instanceof FormData)) {
-    headers['Content-Type'] = 'application/json';
-    body = JSON.stringify(body);
-  }
-  const response = await fetch(path, {method, headers, body});
-  const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(typeof data.detail === 'string' ? data.detail : 'Could not complete the request.'),
-    {status: response.status});
-  return data;
-}
 
 function ordinaryName(name) { return (name.replace(/[_-]+/g, ' ').trim() || 'Untitled character').slice(0, 200); }
 
@@ -99,7 +85,7 @@ function importOne(entry) {
     data.set('canonical_index', Math.max(0, front));
   }
   for (const [file, path] of entry.files) data.append('files', file, entry.package ? path : file.name);
-  return api(`/api/people/${entry.package ? 'import' : 'import-photos'}`, 'POST', data);
+  return api(`/api/people/${entry.package ? 'import' : 'import-photos'}`, {method: 'POST', body: data});
 }
 
 importer.addEventListener('submit', async event => {
@@ -229,7 +215,9 @@ function previewSheet(item) {
 
 async function loadRuns(current = new URLSearchParams(location.search).get('batch')) {
   const recent = await api('/api/batches');
-  runs.replaceChildren(new Option('Choose a batch', ''), ...recent.map(run => new Option(`${run.name} · ${run.id.slice(0, 6)}`, run.id)));
+  const listed = [...recent];
+  if (current && !recent.some(run => run.id === current)) listed.unshift(await api(`/api/batches/${current}`));
+  runs.replaceChildren(new Option('Choose a batch', ''), ...listed.map(run => new Option(`${run.name} · ${run.id.slice(0, 6)}`, run.id)));
   runs.value = current || recent[0]?.id || '';
   await refreshBatch();
 }
@@ -311,8 +299,8 @@ prepare.addEventListener('submit', async event => {
   starting = true;
   updateSelection();
   try {
-    const result = await api('/api/batches', 'POST', {kind: batchKind.value, workflow: workflow.value, people: [...selected],
-      modifier: workflows[workflow.value]?.modifier ? modifier.value : ''});
+    const result = await api('/api/batches', {method: 'POST', body: {kind: batchKind.value, workflow: workflow.value, people: [...selected],
+      modifier: workflows[workflow.value]?.modifier ? modifier.value : ''}});
     notice.textContent = 'Preparation started. See Render progress below.';
     shown = 40;
     await loadRuns(result.id);
@@ -330,7 +318,7 @@ async function init() {
     ]);
     showWorkflowChoices();
     await loadRuns();
-    setInterval(() => { if (!document.hidden && runs.value) refreshBatch(); }, 2000);
   } catch (error) { byId('prepare-status').textContent = error.message; }
+  pollWhileVisible(2000, () => { if (runs.value) return refreshBatch(); });
 }
 init();
