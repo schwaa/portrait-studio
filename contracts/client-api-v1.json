@@ -1,0 +1,695 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "Portrait Studio client API",
+    "version": "1.0.0",
+    "description": "Client-agnostic contract for listing and creating characters, reading stills, and choosing one frame from a short clip. Existing routes keep these shapes. State-changing routes require the x-marker header. x-limits are exact: request bodies and clips are at most 67108864 bytes, clips at most 120000 ms and 4096x2160, at most 32 stills, names at most 200 characters after trimming, descriptions at most 4000 characters. Stills are PNG, JPEG, or WebP by filename suffix. Video import needs ffmpeg and ffprobe on the server, otherwise the clip upload returns 503. A request whose Host is not loopback or the server's configured bind address is rejected before these routes run."
+  },
+  "x-limits": {
+    "clip_bytes": 67108864,
+    "clip_ms": 120000,
+    "body_bytes": 67108864,
+    "stills": 32,
+    "name_chars": 200,
+    "description_chars": 4000
+  },
+  "x-marker": {
+    "header": "X-Portrait-Studio",
+    "value": "person-package"
+  },
+  "paths": {
+    "/api/people": {
+      "get": {
+        "operationId": "listPeople",
+        "summary": "List characters",
+        "description": "Returns every readable character, optionally paged. Query q is an optional case-insensitive substring matched against name and description; an empty q matches everyone. Any profile_options key (safety, gender, build, height, skin_tone, eye_color, hair_color) may be sent as a query filter, and an unrecognized value is 400. Those names are accepted by the route but are not operation parameters, because the application does not declare them. When page is omitted, page is null, every match is returned, and default_photos is empty. When page is set, it is clamped to the last page and default_photos lists preferred photos that differ from canonical_still for the visible page only. matches is empty unless filters were sent, and when paging it contains only visible characters.",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {"type": "integer", "minimum": 1},
+                {"type": "null"}
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60,
+              "default": 24
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["name", "name-desc"],
+              "default": "name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching characters and list metadata.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/PeoplePage"}
+              }
+            }
+          },
+          "400": {
+            "description": "A profile filter value is not one of that option's values.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}": {
+      "get": {
+        "operationId": "getPerson",
+        "summary": "Read one character",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The character, the profile options, and the preferred photo path.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Character"}
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/stills/{filename}": {
+      "get": {
+        "operationId": "getStill",
+        "summary": "Read a full-resolution still",
+        "description": "filename is the still basename, not the stills/ path. A person whose canonical_still is stills/01.png is requested as filename 01.png.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/StillFilename"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The still bytes. Content type follows the filename suffix.",
+            "headers": {
+              "ETag": {
+                "description": "Validator for the still file.",
+                "schema": {"type": "string"}
+              }
+            },
+            "content": {
+              "image/png": {"schema": {"$ref": "#/components/schemas/ImageBytes"}},
+              "image/jpeg": {"schema": {"$ref": "#/components/schemas/ImageBytes"}},
+              "image/webp": {"schema": {"$ref": "#/components/schemas/ImageBytes"}}
+            }
+          },
+          "404": {
+            "description": "Unknown character, or the basename is not one of that character's stills.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/stills/{filename}/thumbnail": {
+      "get": {
+        "operationId": "getThumbnail",
+        "summary": "Read a WebP thumbnail",
+        "description": "filename is the still basename, not the stills/ path. A person whose canonical_still is stills/01.png is requested as filename 01.png. The thumbnail is at most 360 by 450 and does not replace the original still.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/StillFilename"}
+        ],
+        "responses": {
+          "200": {
+            "description": "WebP thumbnail bytes.",
+            "headers": {
+              "ETag": {
+                "description": "Quoted validator from the still's mtime and size.",
+                "schema": {"type": "string"}
+              }
+            },
+            "content": {
+              "image/webp": {"schema": {"$ref": "#/components/schemas/ImageBytes"}}
+            }
+          },
+          "404": {
+            "description": "Unknown character, still not listed, or the still file is gone.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "422": {
+            "description": "The still is listed but a thumbnail could not be decoded.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/create": {
+      "post": {
+        "operationId": "createPerson",
+        "summary": "Create a character from stills",
+        "description": "Multipart upload. Requires the marker header. Each call mints a new character; it is not idempotent. files is repeated once per still, in canonical_index order. The server stores them as stills/01.ext, stills/02.ext, and so on, using the lowercased filename suffix.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Marker"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {"$ref": "#/components/schemas/CreatePersonRequest"},
+              "encoding": {
+                "files": {"style": "form", "explode": true}
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The stored character. canonical_still and stills are paths such as stills/01.png, not basenames.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Person"}
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or blank name, description that is not text, name longer than 200 characters after trimming, description longer than 4000 characters, canonical_index outside the uploaded files, more than 32 stills, a suffix other than PNG, JPEG, or WebP, or a package the library refused.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "403": {
+            "description": "Marker header missing or not person-package.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "409": {
+            "description": "A character with the minted id already exists.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "415": {
+            "description": "The body was not multipart/form-data.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "500": {
+            "description": "The library could not be written.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/video-frames": {
+      "post": {
+        "operationId": "uploadClip",
+        "summary": "Upload a clip and open a frame session",
+        "description": "Raw clip body, not multipart. Requires the marker header. Accepts an MP4, MOV, or WebM container of at most x-limits.clip_bytes bytes and x-limits.clip_ms milliseconds, and at most 4096x2160. The response id is the clip_id used by the preview and discard routes. The session is temporary.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Marker"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "video/*": {
+              "schema": {"$ref": "#/components/schemas/ImageBytes"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Clip session. duration_ms is the container duration; last_ms is the last readable frame, and a preview with no at query uses that frame.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ClipSession"}
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not an MP4, MOV, or WebM clip, has no readable video track, or is longer than 120 s or larger than 4096x2160.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "403": {
+            "description": "Marker header missing or not person-package.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "413": {
+            "description": "The streamed clip is larger than 64 MiB. A Content-Length above the server body limit can be rejected before the route runs, in which case the body is plain text rather than this JSON object.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "429": {
+            "description": "Too many clip sessions are already open.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "503": {
+            "description": "ffmpeg or ffprobe is not available on the server.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/video-frames/{clip_id}/preview": {
+      "get": {
+        "operationId": "previewClip",
+        "summary": "Extract one PNG frame",
+        "description": "Does not require the marker header. Omit at to extract the last frame (last_ms from the upload). at is milliseconds from the start and must fall within the clip.",
+        "parameters": [
+          {"$ref": "#/components/parameters/ClipId"},
+          {
+            "name": "at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {"type": "integer", "minimum": 0, "maximum": 120000},
+                {"type": "null"}
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One PNG frame.",
+            "content": {
+              "image/png": {"schema": {"$ref": "#/components/schemas/ImageBytes"}}
+            }
+          },
+          "400": {
+            "description": "at is past the last frame, or that point has no frame.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "404": {
+            "description": "The clip session is unknown, expired, or was discarded.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/video-frames/{clip_id}": {
+      "delete": {
+        "operationId": "discardClip",
+        "summary": "Discard a clip session",
+        "description": "Requires the marker header. Deletes the temporary upload. A later preview of the same id is 404.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Marker"},
+          {"$ref": "#/components/parameters/ClipId"}
+        ],
+        "responses": {
+          "204": {
+            "description": "The session was deleted. The body is empty."
+          },
+          "403": {
+            "description": "Marker header missing or not person-package.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "404": {
+            "description": "The clip session is unknown, expired, or was already discarded.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Marker": {
+        "name": "X-Portrait-Studio",
+        "in": "header",
+        "required": true,
+        "description": "Required on state-changing routes. Must equal x-marker.value.",
+        "schema": {"type": "string", "const": "person-package"}
+      },
+      "PersonId": {
+        "name": "person_id",
+        "in": "path",
+        "required": true,
+        "schema": {"$ref": "#/components/schemas/PersonId"}
+      },
+      "StillFilename": {
+        "name": "filename",
+        "in": "path",
+        "required": true,
+        "description": "Basename of a still listed for this character. Request stills/01.png as 01.png.",
+        "schema": {"type": "string", "minLength": 1}
+      },
+      "ClipId": {
+        "name": "clip_id",
+        "in": "path",
+        "required": true,
+        "description": "Session id returned by the clip upload. A 32-digit hex UUID is accepted.",
+        "schema": {"type": "string", "format": "uuid"}
+      }
+    },
+    "schemas": {
+      "PersonId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+      },
+      "StillPath": {
+        "type": "string",
+        "description": "Library path of a still, such as stills/01.png. Not a basename.",
+        "pattern": "^stills/[^/]+$"
+      },
+      "Person": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schema_version", "id", "name", "description", "canonical_still", "stills"],
+        "properties": {
+          "schema_version": {"type": "integer", "const": 1},
+          "id": {"$ref": "#/components/schemas/PersonId"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 200},
+          "description": {"type": "string", "maxLength": 4000},
+          "canonical_still": {"$ref": "#/components/schemas/StillPath"},
+          "stills": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": {"$ref": "#/components/schemas/StillPath"}
+          }
+        }
+      },
+      "ProfileMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "id"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "id": {
+            "description": "Null when the original profile matched; otherwise the saved look id.",
+            "anyOf": [
+              {"type": "string", "minLength": 1},
+              {"type": "null"}
+            ]
+          }
+        }
+      },
+      "ProfileOptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["safety", "gender", "build", "height", "skin_tone", "eye_color", "hair_color"],
+        "properties": {
+          "safety": {
+            "type": "array",
+            "prefixItems": [
+              {"const": "unclassified"},
+              {"const": "sfw"},
+              {"const": "nsfw"}
+            ],
+            "minItems": 3,
+            "maxItems": 3,
+            "items": false
+          },
+          "gender": {
+            "type": "array",
+            "prefixItems": [
+              {"const": "unknown"},
+              {"const": "female"},
+              {"const": "male"},
+              {"const": "nonbinary"},
+              {"const": "other"}
+            ],
+            "minItems": 5,
+            "maxItems": 5,
+            "items": false
+          },
+          "build": {
+            "type": "array",
+            "prefixItems": [
+              {"const": "unknown"},
+              {"const": "slim"},
+              {"const": "average"},
+              {"const": "athletic"},
+              {"const": "muscular"},
+              {"const": "curvy"},
+              {"const": "stocky"},
+              {"const": "plus-size"},
+              {"const": "other"}
+            ],
+            "minItems": 9,
+            "maxItems": 9,
+            "items": false
+          },
+          "height": {
+            "type": "array",
+            "prefixItems": [
+              {"const": "unknown"},
+              {"const": "short"},
+              {"const": "medium"},
+              {"const": "tall"}
+            ],
+            "minItems": 4,
+            "maxItems": 4,
+            "items": false
+          },
+          "skin_tone": {
+            "type": "array",
+            "prefixItems": [
+              {"const": "unknown"},
+              {"const": "light"},
+              {"const": "fair"},
+              {"const": "medium"},
+              {"const": "olive"},
+              {"const": "tan"},
+              {"const": "brown"},
+              {"const": "deep"},
+              {"const": "other"}
+            ],
+            "minItems": 9,
+            "maxItems": 9,
+            "items": false
+          },
+          "eye_color": {
+            "type": "array",
+            "prefixItems": [
+              {"const": "unknown"},
+              {"const": "brown"},
+              {"const": "blue"},
+              {"const": "green"},
+              {"const": "hazel"},
+              {"const": "gray"},
+              {"const": "other"}
+            ],
+            "minItems": 7,
+            "maxItems": 7,
+            "items": false
+          },
+          "hair_color": {
+            "type": "array",
+            "prefixItems": [
+              {"const": "unknown"},
+              {"const": "black"},
+              {"const": "brown"},
+              {"const": "blonde"},
+              {"const": "auburn"},
+              {"const": "red"},
+              {"const": "gray"},
+              {"const": "white"},
+              {"const": "blue"},
+              {"const": "purple"},
+              {"const": "pink"},
+              {"const": "bald"},
+              {"const": "other"}
+            ],
+            "minItems": 13,
+            "maxItems": 13,
+            "items": false
+          }
+        }
+      },
+      "PeoplePage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["people", "total", "page", "limit", "unavailable", "matches", "profile_options", "default_photos"],
+        "properties": {
+          "people": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Person"}
+          },
+          "total": {"type": "integer", "minimum": 0},
+          "page": {
+            "description": "Null when the client did not ask for a page.",
+            "anyOf": [
+              {"type": "integer", "minimum": 1},
+              {"type": "null"}
+            ]
+          },
+          "limit": {"type": "integer", "minimum": 1, "maximum": 60},
+          "unavailable": {"type": "integer", "minimum": 0},
+          "matches": {
+            "type": "object",
+            "additionalProperties": {"$ref": "#/components/schemas/ProfileMatch"}
+          },
+          "profile_options": {"$ref": "#/components/schemas/ProfileOptions"},
+          "default_photos": {
+            "type": "object",
+            "additionalProperties": {"type": "string", "minLength": 1}
+          }
+        }
+      },
+      "Character": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["person", "profile_options", "default_photo"],
+        "properties": {
+          "person": {"$ref": "#/components/schemas/Person"},
+          "profile_options": {"$ref": "#/components/schemas/ProfileOptions"},
+          "default_photo": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Preferred photo. A still path such as stills/01.png, or look: followed by a saved-look id when a look is preferred."
+          }
+        }
+      },
+      "ClipSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "duration_ms", "last_ms"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "uuid4 hex, without hyphens."
+          },
+          "duration_ms": {"type": "integer", "minimum": 1, "maximum": 120000},
+          "last_ms": {"type": "integer", "minimum": 0, "maximum": 120000}
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["detail"],
+        "properties": {
+          "detail": {"type": "string"}
+        }
+      },
+      "ImageBytes": {
+        "type": "string",
+        "contentEncoding": "binary"
+      },
+      "CreatePersonRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "canonical_index", "files"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stored after stripping surrounding whitespace, at most 200 characters once stripped."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4000,
+            "default": "",
+            "description": "Optional. Omitted fields are stored as an empty string. Not stripped."
+          },
+          "canonical_index": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Zero-based index into files, sent as a text field, not a JSON number."
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "description": "Repeated multipart part named files. PNG, JPEG, or WebP by filename suffix (.png, .jpg, .jpeg, .webp).",
+            "items": {
+              "type": "string",
+              "contentEncoding": "binary"
+            }
+          }
+        }
+      }
+    }
+  }
+}
