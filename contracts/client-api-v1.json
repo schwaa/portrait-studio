@@ -283,10 +283,13 @@
             }
           },
           "413": {
-            "description": "The request body exceeds the server body limit of 64 MiB. The app-level limit rejects the create before the route runs. The body is plain text, not JSON.",
+            "description": "The request body exceeds the server body limit of 64 MiB. A Content-Length above the limit is rejected before the route runs as plain text. A chunked body without Content-Length is rejected as JSON with detail Content Too Large.",
             "content": {
               "text/plain": {
                 "schema": {"type": "string", "const": "Content Too Large"}
+              },
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
               }
             }
           },

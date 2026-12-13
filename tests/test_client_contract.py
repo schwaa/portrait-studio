@@ -15,16 +15,18 @@ from character_profiles import OPTIONS
 from portrait_studio import StudioConnection, create_app
 from tests.support import MARKER as REQUEST_HEADERS
 from tests.support import app_client, temp_dir
+from video_frames import MAX_CLIP, MAX_DURATION_MS
+from web_library import MAX_BODY, MAX_DESCRIPTION, MAX_NAME, MAX_STILLS
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / 'contracts' / 'client-api-v1.json'
 HTTP_METHODS = {'get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'}
-LIMITS = {
-    'clip_bytes': 67108864,
-    'clip_ms': 120000,
-    'body_bytes': 67108864,
-    'stills': 32,
-    'name_chars': 200,
-    'description_chars': 4000,
+APP_LIMITS = {
+    'clip_bytes': MAX_CLIP,
+    'clip_ms': MAX_DURATION_MS,
+    'body_bytes': MAX_BODY,
+    'stills': MAX_STILLS,
+    'name_chars': MAX_NAME,
+    'description_chars': MAX_DESCRIPTION,
 }
 MARKER = {'header': 'X-Portrait-Studio', 'value': 'person-package'}
 # Query names GET /api/people reads that FastAPI does not declare on the operation.
@@ -130,7 +132,7 @@ class ClientContractTests(unittest.TestCase):
     def test_contract_declares_version_limits_and_marker(self):
         document = self.contract()
         self.assertEqual(document['info']['version'], '1.0.0')
-        self.assertEqual(document['x-limits'], LIMITS)
+        self.assertEqual(document['x-limits'], APP_LIMITS)
         self.assertEqual(document['x-marker'], MARKER)
 
     def test_every_contract_route_exists_in_the_app(self):
@@ -234,6 +236,28 @@ class ClientContractTests(unittest.TestCase):
         listed = self.client.get('/api/people', params={'page': 1, 'limit': 24})
         self.assertEqual(listed.status_code, 200, listed.text)
         validate_response(listed, document, '/api/people', 'get')
+        at_limit = (
+            ('Boundary name', 'n' * limits['name_chars'], '', [('files', ('front.png', png, 'image/png'))]),
+            ('Boundary description', 'Described', 'd' * limits['description_chars'],
+             [('files', ('front.png', png, 'image/png'))]),
+            ('Boundary stills', 'Full set', '',
+             [('files', (f'{index:02d}.png', png, 'image/png')) for index in range(limits['stills'])]),
+        )
+        for name, stored_name, description, files in at_limit:
+            with self.subTest(name=name):
+                created = self.client.post('/api/people/create', headers=REQUEST_HEADERS, data={
+                    'name': stored_name, 'description': description, 'canonical_index': '0',
+                }, files=files)
+                self.assertEqual(created.status_code, 201, created.text)
+                validate_response(created, document, '/api/people/create', 'post')
+
+    def test_create_oversize_documents_text_and_json(self):
+        document = self.contract()
+        content = document['paths']['/api/people/create']['post']['responses']['413']['content']
+        self.assertEqual(set(content), {'text/plain', 'application/json'})
+        self.assertEqual(content['text/plain']['schema']['const'], 'Content Too Large')
+        json_schema = resolved_schema(document, content['application/json']['schema'])
+        Draft202012Validator(json_schema).validate({'detail': 'Content Too Large'})
 
     def _plant_readable_person(self, name_chars, stills):
         person_id = 'stored-beyond-create-limits'
