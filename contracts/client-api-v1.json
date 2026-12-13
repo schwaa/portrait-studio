@@ -4,7 +4,7 @@
   "info": {
     "title": "Portrait Studio client API",
     "version": "1.0.0",
-    "description": "Client-agnostic contract for listing and creating characters, reading stills, and choosing one frame from a short clip. Existing routes keep these shapes. State-changing routes require the x-marker header. x-limits are exact: request bodies and clips are at most 67108864 bytes, clips at most 120000 ms and 4096x2160, at most 32 stills, names at most 200 characters after trimming, descriptions at most 4000 characters. Stills are PNG, JPEG, or WebP by filename suffix. Video import needs ffmpeg and ffprobe on the server, otherwise the clip upload returns 503. A request whose Host is not loopback or the server's configured bind address is rejected before these routes run."
+    "description": "Client-agnostic contract for listing and creating characters, reading stills, and choosing one frame from a short clip. Existing routes keep these shapes. State-changing routes require the x-marker header. x-limits are exact: request bodies and clips are at most 67108864 bytes, clips at most 120000 ms and 4096x2160, at most 32 stills, names at most 200 characters after trimming, descriptions at most 4000 characters. Stills are PNG, JPEG, or WebP by filename suffix. Video import needs ffmpeg and ffprobe on the server; the clip upload and frame preview return 503 otherwise. A request whose Host is not loopback or the server's configured bind address is rejected before these routes run."
   },
   "x-limits": {
     "clip_bytes": 67108864,
@@ -418,6 +418,22 @@
                 "schema": {"$ref": "#/components/schemas/ErrorBody"}
               }
             }
+          },
+          "422": {
+            "description": "at is not an integer from 0 through 120000, or clip_id is not a UUID the server can parse. detail is an array of validation errors, not a string.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ValidationError"}
+              }
+            }
+          },
+          "503": {
+            "description": "ffmpeg or ffprobe is not available when extracting the frame.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
           }
         }
       }
@@ -481,8 +497,8 @@
         "name": "clip_id",
         "in": "path",
         "required": true,
-        "description": "Session id returned by the clip upload. A 32-digit hex UUID is accepted.",
-        "schema": {"type": "string", "format": "uuid"}
+        "description": "Session id returned by the clip upload: 32 lowercase hex digits, without hyphens.",
+        "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
       }
     },
     "schemas": {
@@ -499,18 +515,16 @@
       },
       "Person": {
         "type": "object",
-        "additionalProperties": false,
         "required": ["schema_version", "id", "name", "description", "canonical_still", "stills"],
         "properties": {
           "schema_version": {"type": "integer", "const": 1},
           "id": {"$ref": "#/components/schemas/PersonId"},
-          "name": {"type": "string", "minLength": 1, "maxLength": 200},
-          "description": {"type": "string", "maxLength": 4000},
+          "name": {"type": "string", "minLength": 1},
+          "description": {"type": "string"},
           "canonical_still": {"$ref": "#/components/schemas/StillPath"},
           "stills": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 32,
             "uniqueItems": true,
             "items": {"$ref": "#/components/schemas/StillPath"}
           }
@@ -518,7 +532,6 @@
       },
       "ProfileMatch": {
         "type": "object",
-        "additionalProperties": false,
         "required": ["name", "id"],
         "properties": {
           "name": {"type": "string", "minLength": 1},
@@ -533,7 +546,6 @@
       },
       "ProfileOptions": {
         "type": "object",
-        "additionalProperties": false,
         "required": ["safety", "gender", "build", "height", "skin_tone", "eye_color", "hair_color"],
         "properties": {
           "safety": {
@@ -646,7 +658,6 @@
       },
       "PeoplePage": {
         "type": "object",
-        "additionalProperties": false,
         "required": ["people", "total", "page", "limit", "unavailable", "matches", "profile_options", "default_photos"],
         "properties": {
           "people": {
@@ -676,7 +687,6 @@
       },
       "Character": {
         "type": "object",
-        "additionalProperties": false,
         "required": ["person", "profile_options", "default_photo"],
         "properties": {
           "person": {"$ref": "#/components/schemas/Person"},
@@ -690,7 +700,6 @@
       },
       "ClipSession": {
         "type": "object",
-        "additionalProperties": false,
         "required": ["id", "duration_ms", "last_ms"],
         "properties": {
           "id": {
@@ -704,10 +713,20 @@
       },
       "ErrorBody": {
         "type": "object",
-        "additionalProperties": false,
         "required": ["detail"],
         "properties": {
           "detail": {"type": "string"}
+        }
+      },
+      "ValidationError": {
+        "type": "object",
+        "required": ["detail"],
+        "properties": {
+          "detail": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "object"}
+          }
         }
       },
       "ImageBytes": {
@@ -722,7 +741,8 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "description": "Stored after stripping surrounding whitespace, at most 200 characters once stripped."
+            "maxLength": 200,
+            "description": "Stored after stripping surrounding whitespace. The server rejects a stripped name longer than 200 characters."
           },
           "description": {
             "type": "string",

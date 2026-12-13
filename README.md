@@ -92,6 +92,10 @@ For **Upscale photo**, register a single-image ComfyUI API graph as **Photo upsc
 The standalone [Qwen Edit 2509 outfit preset](workflows/qwen-edit-2509-outfit.json) is served by the running app the same way as the upscale starter, at `/workflows/qwen-edit-2509-outfit.json` (the upscale graph is `/workflows/portrait-upscale-2x.json`). It requires Qwen Edit 2509 weights and the ComfyUI `ClothesSegment` and `MaskBlur+` nodes. Register it as **Outfit** with `1:image` (person), `2:image` (outfit), `10:prompt` (modifier), `20:seed`, and `40` (output). The workflow strips the reference down to detected garments. It edits around the original outfit and limbs so coverage can change (for example, adding sleeves), then composites the edit back onto the original while excluding the detected face and hair. Use a clear, single-person photo and a reference that shows the outfit.
 
 
+## Client API contract
+
+`contracts/client-api-v1.json` is the published, versioned contract for client-visible routes (`info.version`). Changing a client-visible route requires updating that file and bumping `info.version`. Two tests enforce it: one checks that every contract path, method, and path or query parameter exists on the running app, and one drives the app and validates each response against the contract.
+
 Check the tree without a helper script:
 
 ```sh
