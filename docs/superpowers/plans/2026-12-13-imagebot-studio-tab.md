@@ -4,7 +4,7 @@
 
 **Goal:** A new Studio tab in the ImageBot phone PWA that creates Portrait Studio characters from a photo or a chosen video frame, through an allowlisted ImageBot proxy, with the API contract published and tested in Portrait Studio.
 
-**Architecture:** Portrait Studio ships a hand-written client API contract plus two tests that tie it to the real app. ImageBot adds `studio.py` (an allowlisted streaming proxy behind `verify_token`) and a vanilla-JS Studio tab split into a DOM-free core (`studio-core.js`, node-testable) and a view (`studio.js`). The two repositories share only HTTP and one vendored JSON file used by ImageBot's tests.
+**Architecture:** Portrait Studio ships a client API contract file that we author and maintain plus two tests that tie it to the real app. ImageBot adds `studio.py` (an allowlisted streaming proxy behind `verify_token`) and a vanilla-JS Studio tab split into a DOM-free core (`studio-core.js`, node-testable) and a view (`studio.js`). The two repositories share only HTTP and one vendored JSON file used by ImageBot's tests.
 
 **Tech Stack:** Portrait Studio: Python 3.12, FastAPI, unittest, ruff, `jsonschema` (new dev dependency). ImageBot: FastAPI, httpx, pytest, vanilla JS, node:test, Playwright.
 

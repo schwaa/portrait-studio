@@ -59,7 +59,7 @@ flowchart LR
 
 ### Portrait Studio side (contract only; no ImageBot code)
 
-1. **Published contract.** Add `contracts/client-api-v1.json`: a hand-written OpenAPI 3.1 document for the client-usable routes, with request and response schemas, multipart fields, the marker header and the limits. FastAPI's generated schema cannot express these (several routes read the raw request and have no response models), and routes stay as they are. Two tests keep it honest: (a) every contract path, method and path/query parameter exists in `app.openapi()` and the reverse for the contract's prefixes; (b) a conformance test drives the real app through the contract's step-one flow (multipart create with the contract's fields, list, thumbnail, clip upload, preview, discard) and validates each response against the contract's schema. Changing a route without updating the file and `info.version` fails a test. Step-one routes:
+1. **Published contract.** Add `contracts/client-api-v1.json`: an OpenAPI 3.1 document we author and maintain ourselves for the client-usable routes, with request and response schemas, multipart fields, the marker header and the limits. FastAPI's generated schema cannot express these (several routes read the raw request and have no response models), and routes stay as they are. Two tests keep it honest: (a) every contract path, method and path/query parameter exists in `app.openapi()` and the reverse for the contract's prefixes; (b) a conformance test drives the real app through the contract's step-one flow (multipart create with the contract's fields, list, thumbnail, clip upload, preview, discard) and validates each response against the contract's schema. Changing a route without updating the file and `info.version` fails a test. Step-one routes:
    - `GET /api/people` (list, search, paging), `GET /api/people/{id}`, `GET /api/people/{id}/stills/{filename}` and `.../thumbnail`
    - `POST /api/people/create` (multipart: `name`, `description`, `canonical_index`, `files`)
    - `POST /api/video-frames` (raw clip body), `GET /api/video-frames/{id}/preview?at=<ms>`, `DELETE /api/video-frames/{id}`
@@ -107,7 +107,7 @@ flowchart LR
 - No service token in step one (same host); revisit if ImageBot moves.
 - ImageBot vendors the contract JSON for tests only.
 - Photos keep their resolution; only unsupported or over-16 MiB images are re-encoded.
-- The contract is hand-written and verified by two tests rather than generated.
+- The contract is a maintained file verified by two tests, not generated from the app.
 
 ## Decided after the builder check
 
