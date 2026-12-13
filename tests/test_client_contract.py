@@ -6,6 +6,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
+from character_profiles import OPTIONS
 from portrait_studio import StudioConnection, create_app
 from tests.support import temp_dir
 
@@ -20,6 +21,8 @@ LIMITS = {
     'description_chars': 4000,
 }
 MARKER = {'header': 'X-Portrait-Studio', 'value': 'person-package'}
+# Query names GET /api/people reads that FastAPI does not declare on the operation.
+UNDECLARED_QUERY = {'/api/people': {'q', *OPTIONS}}
 OPERATIONS = {
     ('/api/people', 'get'),
     ('/api/people/{person_id}', 'get'),
@@ -134,11 +137,11 @@ class ClientContractTests(unittest.TestCase):
                     continue
                 found.add((path, method))
                 self.assertIn(method, live['paths'][path], path)
-                self.assertEqual(
-                    parameter_names(document, path_item, operation),
-                    parameter_names(live, live['paths'][path], live['paths'][path][method]),
-                    f'{method.upper()} {path}',
-                )
+                contract_names = parameter_names(document, path_item, operation)
+                live_names = parameter_names(live, live['paths'][path], live['paths'][path][method])
+                undeclared = UNDECLARED_QUERY.get(path, set())
+                self.assertEqual(contract_names - live_names, undeclared, f'{method.upper()} {path} extras')
+                self.assertEqual(contract_names, live_names | undeclared, f'{method.upper()} {path}')
         self.assertEqual(found, OPERATIONS)
 
     def test_contract_is_valid_openapi(self):

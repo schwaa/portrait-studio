@@ -23,7 +23,7 @@
       "get": {
         "operationId": "listPeople",
         "summary": "List characters",
-        "description": "Returns every readable character, optionally paged. Query q is an optional case-insensitive substring matched against name and description; an empty q matches everyone. Any profile_options key (safety, gender, build, height, skin_tone, eye_color, hair_color) may be sent as a query filter, and an unrecognized value is 400. Those names are accepted by the route but are not operation parameters, because the application does not declare them. When page is omitted, page is null, every match is returned, and default_photos is empty. When page is set, it is clamped to the last page and default_photos lists preferred photos that differ from canonical_still for the visible page only. matches is empty unless filters were sent, and when paging it contains only visible characters.",
+        "description": "Returns every readable character, optionally paged. q is an optional case-insensitive substring matched against name and description; an empty q matches everyone. safety, gender, build, height, skin_tone, eye_color, and hair_color are optional profile filters; an unrecognized value is 400. When page is omitted, page is null, every match is returned, and default_photos is empty. When page is set, it is clamped to the last page and default_photos lists preferred photos that differ from canonical_still for the visible page only. matches is empty unless filters were sent, and when paging it contains only visible characters.",
         "parameters": [
           {
             "name": "page",
@@ -56,6 +56,55 @@
               "enum": ["name", "name-desc"],
               "default": "name"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive substring of name or description. Omitted or empty matches everyone.",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "safety",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "enum": ["unclassified", "sfw", "nsfw"]}
+          },
+          {
+            "name": "gender",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "enum": ["unknown", "female", "male", "nonbinary", "other"]}
+          },
+          {
+            "name": "build",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "enum": ["unknown", "slim", "average", "athletic", "muscular", "curvy", "stocky", "plus-size", "other"]}
+          },
+          {
+            "name": "height",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "enum": ["unknown", "short", "medium", "tall"]}
+          },
+          {
+            "name": "skin_tone",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "enum": ["unknown", "light", "fair", "medium", "olive", "tan", "brown", "deep", "other"]}
+          },
+          {
+            "name": "eye_color",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "enum": ["unknown", "brown", "blue", "green", "hazel", "gray", "other"]}
+          },
+          {
+            "name": "hair_color",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "enum": ["unknown", "black", "brown", "blonde", "auburn", "red", "gray", "white", "blue", "purple", "pink", "bald", "other"]}
           }
         ],
         "responses": {
@@ -230,6 +279,14 @@
             "content": {
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds the server body limit of 64 MiB. The app-level limit rejects the create before the route runs. The body is plain text, not JSON.",
+            "content": {
+              "text/plain": {
+                "schema": {"type": "string", "const": "Content Too Large"}
               }
             }
           },
