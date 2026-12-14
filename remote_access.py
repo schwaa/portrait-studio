@@ -133,7 +133,7 @@ def _verified_payload(secret: bytes, token: str, prefix: bytes, keys: tuple[str,
         raise TicketError('rejected')
     try:
         body = json.loads(payload)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise TicketError('rejected') from exc
     if not isinstance(body, dict) or set(body) != set(keys):
         raise TicketError('rejected')

@@ -1,5 +1,8 @@
 """Session ticket and cookie protocol."""
 
+import base64
+import hashlib
+import hmac
 import json
 import logging
 import threading
@@ -96,12 +99,76 @@ class RemoteAccessTests(unittest.TestCase):
         for value in ('/', '/character?id=ada', '/library', '/' + 'a' * (MAX_NEXT - 1)):
             self.assertEqual(remote_access.safe_next(value), value)
 
+    def test_signed_noncanonical_payloads_rejected(self):
+        ticket_prefix = b'ticket.v1:'
+        session_prefix = b'session.v1:'
+        nonce = NONCE
+        spaced = (
+            b'{"aud": "portrait-studio", "exp": 1700000030, "nonce": "'
+            + nonce.encode()
+            + b'"}'
+        )
+        extra = json.dumps(
+            {'aud': 'portrait-studio', 'exp': 1_700_000_030, 'nonce': nonce, 'extra': 1},
+            sort_keys=True, separators=(',', ':'),
+        ).encode()
+        missing = json.dumps(
+            {'aud': 'portrait-studio', 'exp': 1_700_000_030},
+            sort_keys=True, separators=(',', ':'),
+        ).encode()
+        bad_nonce = json.dumps(
+            {'aud': 'portrait-studio', 'exp': 1_700_000_030, 'nonce': 'zz'},
+            sort_keys=True, separators=(',', ':'),
+        ).encode()
+        short_nonce = json.dumps(
+            {'aud': 'portrait-studio', 'exp': 1_700_000_030, 'nonce': '00112233445566778899aabbccddeef'},
+            sort_keys=True, separators=(',', ':'),
+        ).encode()
+        upper_nonce = json.dumps(
+            {'aud': 'portrait-studio', 'exp': 1_700_000_030, 'nonce': nonce.upper()},
+            sort_keys=True, separators=(',', ':'),
+        ).encode()
+        exp_cases = []
+        for exp in (True, 1_700_000_030.0, '1700000030'):
+            exp_cases.append(json.dumps(
+                {'aud': 'portrait-studio', 'exp': exp, 'nonce': nonce},
+                sort_keys=True, separators=(',', ':'),
+            ).encode())
+        ticket_payloads = (spaced, extra, missing, bad_nonce, short_nonce, upper_nonce, *exp_cases)
+        for payload in ticket_payloads:
+            with self.subTest(kind='ticket', payload=payload), self.assertRaises(remote_access.TicketError):
+                remote_access.verify_ticket(SECRET, _signed(ticket_prefix, payload), now=0)
+
+        session_spaced = b'{"aud": "portrait-studio-session", "exp": 1700288000}'
+        session_extra = json.dumps(
+            {'aud': 'portrait-studio-session', 'exp': 1_700_288_000, 'extra': 1, 'nonce': 'zz'},
+            sort_keys=True, separators=(',', ':'),
+        ).encode()
+        session_missing = json.dumps(
+            {'aud': 'portrait-studio-session'},
+            sort_keys=True, separators=(',', ':'),
+        ).encode()
+        session_payloads = [session_spaced, session_extra, session_missing]
+        for exp in (True, 1_700_288_000.0, '1700288000'):
+            session_payloads.append(json.dumps(
+                {'aud': 'portrait-studio-session', 'exp': exp},
+                sort_keys=True, separators=(',', ':'),
+            ).encode())
+        for payload in session_payloads:
+            with self.subTest(kind='session', payload=payload):
+                self.assertIs(
+                    remote_access.session_valid(SECRET, _signed(session_prefix, payload), now=0),
+                    False,
+                )
+
     def test_nonce_claim_once_under_threads(self):
         store = remote_access.NonceStore()
         results = []
         lock = threading.Lock()
+        barrier = threading.Barrier(32)
 
         def claim():
+            barrier.wait(timeout=5)
             ok = store.claim(NONCE, exp=NOW + 30, now=NOW)
             with lock:
                 results.append(ok)
@@ -110,7 +177,7 @@ class RemoteAccessTests(unittest.TestCase):
         for thread in threads:
             thread.start()
         for thread in threads:
-            thread.join()
+            thread.join(timeout=10)
         self.assertEqual(len(results), 32)
         self.assertEqual(results.count(True), 1)
 
@@ -176,6 +243,15 @@ class RemoteAccessTests(unittest.TestCase):
         )
         self.assertTrue(filt.filter(foreign))
         self.assertEqual(foreign.args, ('/session?ticket=abc.def&next=/',))
+
+
+def _signed(prefix: bytes, payload: bytes) -> str:
+    mac = hmac.new(SECRET, prefix + payload, hashlib.sha256).digest()
+    return f'{_b64(payload)}.{_b64(mac)}'
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode('ascii')
 
 
 if __name__ == '__main__':
