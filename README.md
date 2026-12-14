@@ -107,6 +107,10 @@ The CI workflow runs the offline tests on Linux with Python 3.12 and FFmpeg. Tes
 
 `contracts/client-api-v1.json` is the published, versioned contract for client-visible routes (`info.version`). Changing a client-visible route requires updating that file and bumping `info.version`. Every served operation must also be published in that file or listed with a reason in `contracts/ui-only-operations.json`; `tests/test_contract_coverage.py` fails otherwise. Two tests enforce it: one checks that every contract path, method, and path or query parameter exists on the running app, and one drives the app and validates the responses of the exercised flow against the contract.
 
+### API token
+
+For API clients, set `PORTRAIT_STUDIO_API_TOKEN` in the process environment (at least 32 printable ASCII characters). Every `/api/` request then needs `Authorization: Bearer <token>`. The bundled web pages cannot send the header, so use a token-protected instance only for API clients such as the ImageBot proxy. Without a token the app serves the pages and API unauthenticated on loopback or a trusted private LAN, and starting on a LAN address prints a warning.
+
 ## License
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE). The license covers this project and its bundled example graphs; external models, ComfyUI nodes, and provider software retain their own licenses.

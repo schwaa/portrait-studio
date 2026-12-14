@@ -15,7 +15,7 @@ from PIL import Image
 from character_profiles import OPTIONS, edit_root
 from portrait_studio import StudioConnection, create_app
 from tests.support import MARKER as REQUEST_HEADERS
-from tests.support import StudioHarness, app_client, temp_dir
+from tests.support import PNG, StudioHarness, app_client, temp_dir
 from video_frames import MAX_CLIP, MAX_DURATION_MS
 from web_library import MAX_BODY, MAX_DESCRIPTION, MAX_NAME, MAX_STILLS
 
@@ -50,6 +50,11 @@ OPERATIONS = {
     ('/api/people/{person_id}/description', 'put'),
     ('/api/people/{person_id}/profile', 'get'),
     ('/api/people/{person_id}/profile', 'put'),
+    ('/api/people/import-photos', 'post'),
+    ('/api/people/{person_id}/edits', 'post'),
+    ('/api/people/{person_id}/edits/{job_id}', 'get'),
+    ('/api/people/{person_id}/edits/{job_id}/save', 'post'),
+    ('/api/people/{person_id}/edits/{job_id}', 'delete'),
 }
 
 
@@ -141,7 +146,7 @@ class ClientContractTests(unittest.TestCase):
 
     def test_contract_declares_version_limits_and_marker(self):
         document = self.contract()
-        self.assertEqual(document['info']['version'], '1.1.0')
+        self.assertEqual(document['info']['version'], '1.2.0')
         self.assertEqual(document['x-limits'], APP_LIMITS)
         self.assertEqual(document['x-marker'], MARKER)
 
@@ -549,3 +554,67 @@ class CharacterPageContractTests(StudioHarness, unittest.TestCase):
         missing = self.client.get('/api/people/missing/profile')
         self.assertEqual(missing.status_code, 404, missing.text)
         validate_response(missing, document, path, 'get')
+
+class EditFlowContractTests(StudioHarness, unittest.TestCase):
+    def contract(self):
+        return json.loads(CONTRACT_PATH.read_text(encoding='utf-8'))
+
+    def test_contract_declares_bearer_authentication(self):
+        document = self.contract()
+        self.assertEqual(document['components']['securitySchemes']['bearer'], {'type': 'http', 'scheme': 'bearer'})
+        self.assertIn({'bearer': []}, document['security'])
+        self.assertIn({}, document['security'])  # authentication is optional: a server may run without a token
+
+    def test_edit_submit_poll_save_and_delete_match_the_contract(self):
+        document = self.contract()
+        item = '/api/people/{person_id}/edits/{job_id}'
+        submit_path = '/api/people/{person_id}/edits'
+        job_id, submitted = self.submit()
+        validate_response(self.client.post(self.route, headers=REQUEST_HEADERS, json={
+            'id': uuid4().hex, 'still': 'stills/01.png', 'prompt': 'x'}), document, submit_path, 'post')
+        for label, response in (
+            ('marker', self.client.post(self.route, json={'id': uuid4().hex, 'still': 'stills/01.png'})),
+            ('unknown character', self.client.post('/api/people/missing/edits', headers=REQUEST_HEADERS,
+                                                   json={'id': uuid4().hex, 'still': 'stills/01.png'})),
+            ('invalid body', self.client.post(self.route, headers=REQUEST_HEADERS, json={'id': 'nope'})),
+        ):
+            with self.subTest(submit=label):
+                validate_response(response, document, submit_path, 'post')
+        self.assertEqual(submitted['id'], job_id)
+        self.state = 'done'
+        polled = self.client.get(f'{self.route}/{job_id}')
+        self.assertEqual(polled.status_code, 200, polled.text)
+        validate_response(polled, document, item, 'get')
+        validate_response(self.client.get(f'{self.route}/{uuid4().hex}'), document, item, 'get')
+        validate_response(self.client.get(f'{self.route}/not-a-uuid'), document, item, 'get')
+
+        save_path = item + '/save'
+        validate_response(self.client.post(f'{self.route}/{job_id}/save', json={'name': 'x'}), document, save_path, 'post')
+        validate_response(self.client.post(f'{self.route}/{job_id}/save', headers=REQUEST_HEADERS, json={'name': ''}),
+                          document, save_path, 'post')
+        unsaved = self.client.delete(f'{self.route}/{job_id}', headers=REQUEST_HEADERS)
+        self.assertEqual(unsaved.status_code, 409, unsaved.text)
+        validate_response(unsaved, document, item, 'delete')
+        saved = self.client.post(f'{self.route}/{job_id}/save', headers=REQUEST_HEADERS, json={'name': 'Auburn'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertIs(saved.json()['saved'], True)
+        validate_response(saved, document, save_path, 'post')
+
+        validate_response(self.client.delete(f'{self.route}/{job_id}'), document, item, 'delete')
+        deleted = self.client.delete(f'{self.route}/{job_id}', headers=REQUEST_HEADERS)
+        self.assertEqual(deleted.status_code, 204, deleted.text)
+        validate_response(deleted, document, item, 'delete')
+        validate_response(self.client.delete(f'{self.route}/{job_id}', headers=REQUEST_HEADERS), document, item, 'delete')
+
+    def test_import_photos_matches_the_contract_and_skips_duplicates(self):
+        document = self.contract()
+        path = '/api/people/import-photos'
+        files = [('files', ('front.png', PNG, 'image/png'))]
+        data = {'name': 'Imported', 'canonical_index': '0'}
+        created = self.client.post(path, headers=REQUEST_HEADERS, data=data, files=files)
+        self.assertEqual(created.status_code, 201, created.text)
+        validate_response(created, document, path, 'post')
+        validate_response(self.client.post(path, headers=REQUEST_HEADERS, data=data, files=files), document, path, 'post')
+        validate_response(self.client.post(path, data=data, files=files), document, path, 'post')
+        validate_response(self.client.post(path, headers=REQUEST_HEADERS, data={'canonical_index': '0'}, files=files),
+                          document, path, 'post')

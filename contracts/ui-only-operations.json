@@ -27,11 +27,6 @@
     },
     {
       "method": "POST",
-      "path": "/api/people/import-photos",
-      "reason": "bundled UI only: edit tools not yet promoted"
-    },
-    {
-      "method": "POST",
       "path": "/api/people/{person_id}/cast",
       "reason": "bundled UI only: Slate casting dialog"
     },
@@ -39,11 +34,6 @@
       "method": "GET",
       "path": "/api/people/{person_id}/download",
       "reason": "bundled UI only: package download link"
-    },
-    {
-      "method": "POST",
-      "path": "/api/people/{person_id}/edits",
-      "reason": "bundled UI only: edit tools not yet promoted"
     },
     {
       "method": "POST",
@@ -61,16 +51,6 @@
       "reason": "bundled UI only: edit tools not yet promoted"
     },
     {
-      "method": "DELETE",
-      "path": "/api/people/{person_id}/edits/{job_id}",
-      "reason": "bundled UI only: edit tools not yet promoted"
-    },
-    {
-      "method": "GET",
-      "path": "/api/people/{person_id}/edits/{job_id}",
-      "reason": "bundled UI only: edit tools not yet promoted"
-    },
-    {
       "method": "GET",
       "path": "/api/people/{person_id}/edits/{job_id}/download",
       "reason": "bundled UI only: package download link"
@@ -78,11 +58,6 @@
     {
       "method": "PUT",
       "path": "/api/people/{person_id}/edits/{job_id}/profile",
-      "reason": "bundled UI only: edit tools not yet promoted"
-    },
-    {
-      "method": "POST",
-      "path": "/api/people/{person_id}/edits/{job_id}/save",
       "reason": "bundled UI only: edit tools not yet promoted"
     },
     {

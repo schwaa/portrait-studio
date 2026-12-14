@@ -7,3 +7,6 @@ auth = "required"
 #   IMAGINATION_STUDIO_ACCESS_KEY
 # The process reads that variable at startup. Remote keys are sent only over HTTPS;
 # literal loopback (127.0.0.1 or ::1) may use plain HTTP.
+
+# To require a bearer token for API clients, set this environment variable (not this file):
+#   PORTRAIT_STUDIO_API_TOKEN   (at least 32 printable ASCII characters)

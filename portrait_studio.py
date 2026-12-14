@@ -175,7 +175,8 @@ def probe_connection(config: StudioConnection, opener) -> dict:
 
 def create_app(config: StudioConnection, library: Path, *, bind_host: str = '127.0.0.1',
                token: str | None = None) -> FastAPI:
-    app = FastAPI(title='Portrait Studio', docs_url=None, redoc_url=None, max_body_size=MAX_BODY)
+    app = FastAPI(title='Portrait Studio', docs_url=None, redoc_url=None, openapi_url='/api/openapi.json',
+                  max_body_size=MAX_BODY)
     install_error_handlers(app)
     install_token_guard(app, token)  # registered before the host check so the host check runs first
     host_pattern = re.compile(rf'(?:localhost|127\.0\.0\.1|{re.escape(bind_host)})(?::[0-9]+)?')

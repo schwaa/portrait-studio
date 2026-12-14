@@ -3,8 +3,8 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "Portrait Studio client API",
-    "version": "1.1.0",
-    "description": "Client-agnostic contract for listing and creating characters, reading stills, and choosing one frame from a short clip. Existing routes keep these shapes. State-changing routes require the x-marker header. x-limits are exact: request bodies and clips are at most 67108864 bytes, clips at most 120000 ms and 4096x2160, at most 32 stills, names at most 200 characters after trimming, descriptions at most 4000 characters. Stills are PNG, JPEG, or WebP by filename suffix. Video import needs ffmpeg and ffprobe on the server; the clip upload and frame preview return 503 otherwise. A request whose Host is not loopback or the server's configured bind address is rejected before these routes run. Version 1.1.0 adds saved-look previews and thumbnails, reference-set views, and writes for the default photo, description, and profile."
+    "version": "1.2.0",
+    "description": "Client-agnostic contract for listing and creating characters, reading stills, and choosing one frame from a short clip. Existing routes keep these shapes. State-changing routes require the x-marker header, which only guards against requests from other web pages; it is not authentication. x-limits are exact: request bodies and clips are at most 67108864 bytes, clips at most 120000 ms and 4096x2160, at most 32 stills, names at most 200 characters after trimming, descriptions at most 4000 characters. Stills are PNG, JPEG, or WebP by filename suffix. Video import needs ffmpeg and ffprobe on the server; the clip upload and frame preview return 503 otherwise. A request whose Host is not loopback or the server's configured bind address is rejected before these routes run. Version 1.1.0 adds saved-look previews and thumbnails, reference-set views, and writes for the default photo, description, and profile. Version 1.2.0 adds optional bearer authentication: when the server sets PORTRAIT_STUDIO_API_TOKEN, every /api/ request must send Authorization: Bearer <token> and returns 401 otherwise. Validation errors (422) now return a short string detail plus an errors list. It also adds importPhotos and the edit operations submitEdit, getEdit, saveEdit, and deleteEdit."
   },
   "x-limits": {
     "clip_bytes": 67108864,
@@ -14,6 +14,7 @@
     "name_chars": 200,
     "description_chars": 4000
   },
+  "security": [{}, {"bearer": []}],
   "x-marker": {
     "header": "X-Portrait-Studio",
     "value": "person-package"
@@ -312,6 +313,88 @@
         }
       }
     },
+    "/api/people/import-photos": {
+      "post": {
+        "operationId": "importPhotos",
+        "summary": "Create a character from stills, skipping photos already imported",
+        "description": "Multipart upload with the same fields as createPerson. Requires the marker header. Unlike createPerson, the character id is derived from the bytes of the uploaded files, so uploading the same set of photos again returns 409 instead of creating a second character. Use it for bulk imports. files is repeated once per still, in canonical_index order. The server stores them as stills/01.ext, stills/02.ext, and so on, using the lowercased filename suffix.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Marker"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {"$ref": "#/components/schemas/CreatePersonRequest"},
+              "encoding": {
+                "files": {"style": "form", "explode": true}
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The stored character. canonical_still and stills are paths such as stills/01.png, not basenames.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Person"}
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or blank name, description that is not text, name longer than 200 characters after trimming, description longer than 4000 characters, canonical_index outside the uploaded files, more than 32 stills, a suffix other than PNG, JPEG, or WebP, or a package the library refused.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "403": {
+            "description": "Marker header missing or not person-package.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "409": {
+            "description": "A character built from exactly these photos already exists.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds the server body limit of 64 MiB. A Content-Length above the limit is rejected before the route runs as plain text. A chunked body without Content-Length is rejected as JSON with detail Content Too Large.",
+            "content": {
+              "text/plain": {
+                "schema": {"type": "string", "const": "Content Too Large"}
+              },
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "415": {
+            "description": "The body was not multipart/form-data.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "500": {
+            "description": "The library could not be written.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/video-frames": {
       "post": {
         "operationId": "uploadClip",
@@ -495,6 +578,219 @@
             "content": {
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "submitEdit",
+        "summary": "Queue a text-prompt edit of one of the character's photos",
+        "description": "Requires the marker header. The client mints id (a UUID); resubmitting the same id returns the existing job instead of queuing another. still is a stills/ path or a saved look as look:<id>. workflow is a key from listEdits workflows; reference-image workflows use a different route that is not published. The job runs in the background: poll it with getEdit. auto_add true saves the result as a look automatically when it finishes.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Marker"},
+          {"$ref": "#/components/parameters/PersonId"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/EditRequest"}
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The job was accepted. status is queued, running, or unknown when the renderer did not confirm.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/EditJob"}
+              }
+            }
+          },
+          "400": {
+            "description": "The photo or workflow is not available, or the workflow needs a reference image.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "403": {
+            "description": "Marker header missing or not person-package.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "409": {
+            "description": "Another edit with this id is already stored with different inputs, or the renderer endpoint changed.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "422": {
+            "description": "The body is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ValidationError"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/edits/{job_id}": {
+      "get": {
+        "operationId": "getEdit",
+        "summary": "Read an edit job, refreshing it from the renderer",
+        "description": "Does not require the marker. Poll until status is done or failed. When done, read the image with getEditPreview. Saved looks keep status done. A poll_error field means the renderer could not be reached this time; keep polling.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/JobId"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The job.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/EditJob"}
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character, or no edit with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "422": {
+            "description": "job_id is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ValidationError"}
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteEdit",
+        "summary": "Permanently delete a saved look",
+        "description": "Requires the marker header. Deletes the local image and record; there is no trash. Only saved looks can be deleted this way.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Marker"},
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/JobId"}
+        ],
+        "responses": {
+          "204": {
+            "description": "The look was deleted. The body is empty."
+          },
+          "403": {
+            "description": "Marker header missing or not person-package.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character, or no edit with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "409": {
+            "description": "The edit has not been saved as a look.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/edits/{job_id}/save": {
+      "post": {
+        "operationId": "saveEdit",
+        "summary": "Save a finished edit as a named look",
+        "description": "Requires the marker header. Only a done job can be saved. Saving an already saved job returns it unchanged. profile is optional; unset fields stay unknown so automatic analysis can fill them.",
+        "parameters": [
+          {"$ref": "#/components/parameters/Marker"},
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/JobId"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/SaveEditRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved look.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/EditJob"}
+              }
+            }
+          },
+          "400": {
+            "description": "The look name is blank.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "403": {
+            "description": "Marker header missing or not person-package.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character, or no edit with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "409": {
+            "description": "The edit has not finished.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "422": {
+            "description": "The body is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ValidationError"}
               }
             }
           }
@@ -897,12 +1193,15 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "bearer": {"type": "http", "scheme": "bearer"}
+    },
     "parameters": {
       "Marker": {
         "name": "X-Portrait-Studio",
         "in": "header",
         "required": true,
-        "description": "Required on state-changing routes. Must equal x-marker.value.",
+        "description": "Required on state-changing routes. Must equal x-marker.value. This is origin protection, not authentication.",
         "schema": {"type": "string", "const": "person-package"}
       },
       "PersonId": {
@@ -1218,6 +1517,26 @@
               "contentEncoding": "binary"
             }
           }
+        }
+      },
+      "EditRequest": {
+        "type": "object",
+        "required": ["id", "still"],
+        "properties": {
+          "id": {"type": "string", "format": "uuid"},
+          "still": {"type": "string", "minLength": 1},
+          "prompt": {"type": "string", "maxLength": 4000, "default": ""},
+          "workflow": {"type": "string", "default": "qwen-edit"},
+          "modifier": {"type": "string", "maxLength": 1000, "default": ""},
+          "auto_add": {"type": "boolean", "default": false}
+        }
+      },
+      "SaveEditRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 120},
+          "profile": {"anyOf": [{"$ref": "#/components/schemas/Profile"}, {"type": "null"}]}
         }
       },
       "EditJob": {

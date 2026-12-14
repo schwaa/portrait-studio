@@ -43,8 +43,12 @@ class BearerGuardTests(unittest.TestCase):
                 response = self.client.get('/api/people', headers={'Authorization': value.encode('latin-1', 'replace')})
                 self.assertEqual(response.status_code, 401)
 
-    def test_openapi_schema_is_guarded(self):
+    def test_openapi_schema_is_served_only_behind_the_guard(self):
+        self.assertEqual(self.client.get('/openapi.json').status_code, 404)
         self.assertEqual(self.client.get('/api/openapi.json').status_code, 401)
+        schema = self.client.get('/api/openapi.json', headers={'Authorization': f'Bearer {TOKEN}'})
+        self.assertEqual(schema.status_code, 200)
+        self.assertIn('/api/people', schema.json()['paths'])
 
 
 class LoadTokenTests(unittest.TestCase):
