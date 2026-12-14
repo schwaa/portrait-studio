@@ -34,6 +34,14 @@ The local app needs neither ImageBot nor Hermes. A DGX Spark can run Imagination
 | Imagination Studio | Films, their cast snapshots, shots, and production work. Use Studio's APIs rather than writing into its data directory. |
 | ImageBot | Its existing PWA and the optional authenticated route to Portrait Studio. It does not own a second character catalog. |
 
+## Remote listener
+
+The process can serve the same app on two sockets. The local socket is the loopback (or private-LAN) listener and is unchanged: no cookie, and `frame-ancestors 'none'`. The remote socket is a second port for embedding the app in another origin. Which socket a request arrived on is `scope['server'][1]`, never the `Host` header.
+
+On the remote port the checks run in this order: host allowlist (403), session cookie (401), settings block (403). Only `GET /session` skips the cookie check. That route verifies a single-use ticket, sets `ps_session`, and redirects to a same-origin path. Anything else on that port without a valid cookie is 401. With the settings block on (the default), settings pages and settings APIs then get 403; `POST /api/settings/vision/backfill` and `GET /api/studio/films` stay open. The local port never applies the block.
+
+The remote port is cleartext HTTP unless the owner adds TLS in front of it. The signing secret is the environment variable `PORTRAIT_STUDIO_TICKET_SECRET` only; the app reads that name from the file in `[remote] secret_env_file` and does not store the value in config. The wire format is [session ticket v1](../contracts/session-ticket-v1.md).
+
 ## Configuration and access
 
 - Portrait Studio owns its ignored local deployment configuration and runtime preset storage. The example contains no deployment addresses. Imagination Studio and standalone ComfyUI have independent endpoints; **Settings → Workflows** edits only the standalone endpoint and presets. Edits select a stored workflow ID, never a client-supplied endpoint.

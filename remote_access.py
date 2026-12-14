@@ -285,8 +285,8 @@ def _remote_host(value: object) -> str:
 
 
 def _frame_ancestors(value: object) -> tuple[str, ...]:
-    if not isinstance(value, list):
-        raise ValueError('remote.frame_ancestors must be a list of HTTP(S) origins')
+    if not isinstance(value, list) or not value:
+        raise ValueError('remote.frame_ancestors must be a non-empty list of HTTP(S) origins')
     return tuple(_frame_ancestor(item) for item in value)
 
 
@@ -343,6 +343,31 @@ def _secret_from_env(text: str) -> str | None:
             continue
         found = _unquote(value.strip())
     return found
+
+
+_SETTINGS_PAGES = frozenset({'/studio', '/workflows', '/vision'})
+_SETTINGS_EXACT = frozenset({'/api/studio/config', '/api/studio/test'})
+_BACKFILL = '/api/settings/vision/backfill'
+
+
+def normalise_setting_path(path: str) -> str:
+    """Strip trailing slashes and collapse repeated slashes. Case is unchanged."""
+    if not path:
+        return ''
+    collapsed = re.sub(r'/+', '/', path)
+    if len(collapsed) > 1:
+        collapsed = collapsed.rstrip('/')
+    return collapsed
+
+
+def is_blocked_setting(method: str, path: str) -> bool:
+    """True for remote-port settings routes, after path normalisation."""
+    normalised = normalise_setting_path(path)
+    if normalised in _SETTINGS_PAGES or normalised in _SETTINGS_EXACT:
+        return True
+    if normalised == '/api/settings' or normalised.startswith('/api/settings/'):
+        return not (method == 'POST' and normalised == _BACKFILL)
+    return False
 
 
 def _unquote(value: str) -> str:

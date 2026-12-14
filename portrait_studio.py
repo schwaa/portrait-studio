@@ -19,6 +19,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.datastructures import Headers
+from starlette.requests import cookie_parser
 
 from episode_planner import planner_routes
 from provider_http import TRANSPORT_ERRORS
@@ -31,6 +32,7 @@ from remote_access import (
     RedactTicket,
     RemoteConfig,
     TicketError,
+    is_blocked_setting,
     load_remote,
     mint_session,
     safe_next,
@@ -192,6 +194,10 @@ _EXPIRED_PAGE = (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Session expired</title></head>'
     '<body><p>Session expired. Close Full Studio and open it again.</p></body></html>'
 )
+_SETTINGS_PAGE = (
+    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Settings unavailable</title></head>'
+    '<body><p>Settings are not available in Full Studio.</p></body></html>'
+)
 
 
 def _on_remote_port(scope, remote) -> bool:
@@ -201,12 +207,12 @@ def _on_remote_port(scope, remote) -> bool:
     return isinstance(server, (list, tuple)) and len(server) > 1 and server[1] == remote.port
 
 
-def _cookie_value(raw: str, name: str) -> str:
-    for part in raw.split(';'):
-        key, separator, value = part.strip().partition('=')
-        if separator and key == name:
-            return value
-    return ''
+def session_cookie(headers) -> str:
+    """Last ps_session wins, the same rule Starlette uses for request.cookies."""
+    cookies = {}
+    for raw in headers.getlist('cookie'):
+        cookies.update(cookie_parser(raw))
+    return cookies.get(COOKIE_NAME, '')
 
 
 def _wants_html(headers) -> bool:
@@ -234,11 +240,7 @@ class _RemoteScopeGuard:
             return
         headers = Headers(scope=scope)
         hosts = headers.getlist('host')
-        cookie = ''
-        for raw in headers.getlist('cookie'):
-            cookie = _cookie_value(raw, COOKIE_NAME)
-            if cookie:
-                break
+        cookie = session_cookie(headers)
         allowed = len(hosts) == 1 and hosts[0] in self.remote.remote_hosts
         signed_in = session_valid(self.remote.secret, cookie, now=int(time.time()))
         if allowed and signed_in:
@@ -270,7 +272,7 @@ def create_app(
 
     nonces = NonceStore()
     limiter = FailureLimiter()
-    remote_ancestors = ' '.join(remote.frame_ancestors) if remote is not None else "'none'"
+    remote_ancestors = "'none'" if remote is None else ' '.join(remote.frame_ancestors) or "'none'"
 
     def guarded(response, path, ancestors="'none'"):
         media = path.startswith('/api/people/') and '/stills/' in path
@@ -283,14 +285,21 @@ def create_app(
         return response
 
     async def remote_request(request: Request, call_next):
+        path = request.scope.get('path', request.url.path)
         hosts = request.headers.getlist('host')
         if len(hosts) != 1 or hosts[0] not in remote.remote_hosts:
-            return guarded(JSONResponse({'status': 'forbidden'}, status_code=403), request.url.path, remote_ancestors)
-        if request.method != 'GET' or request.url.path != '/session':
-            cookie = request.cookies.get(COOKIE_NAME, '')
-            if not session_valid(remote.secret, cookie, now=int(time.time())):
-                return guarded(_unauthorized(request.headers), request.url.path, remote_ancestors)
-        return guarded(await call_next(request), request.url.path, remote_ancestors)
+            return guarded(JSONResponse({'status': 'forbidden'}, status_code=403), path, remote_ancestors)
+        if request.method != 'GET' or path != '/session':
+            if not session_valid(remote.secret, session_cookie(request.headers), now=int(time.time())):
+                return guarded(_unauthorized(request.headers), path, remote_ancestors)
+            if not remote.allow_settings and is_blocked_setting(request.method, path):
+                return guarded(_settings_forbidden(path), path, remote_ancestors)
+        return guarded(await call_next(request), path, remote_ancestors)
+
+    def _settings_forbidden(path: str):
+        if '/api/' in re.sub(r'/+', '/', path):
+            return JSONResponse({'status': 'forbidden'}, status_code=403)
+        return Response(_SETTINGS_PAGE, status_code=403, media_type='text/html; charset=utf-8')
 
     @app.middleware('http')
     async def require_configured_host(request: Request, call_next):

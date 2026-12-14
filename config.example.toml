@@ -15,6 +15,7 @@ auth = "required"
 # port = 8092
 # host = "0.0.0.0"
 # remote_hosts = ["therowebots.com:8081"]
+# frame_ancestors must be a non-empty list of http(s) origins. An empty list is rejected.
 # frame_ancestors = ["http://therowebots.com:8080"]
 # secure_cookie = false
 # allow_settings = false

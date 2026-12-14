@@ -11,6 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
+from fastapi import WebSocket
 from fastapi.testclient import TestClient
 
 import remote_access
@@ -123,6 +124,14 @@ class RemoteSessionTests(unittest.TestCase):
             missing = client.get('/session', follow_redirects=False)
             self.assertEqual(missing.status_code, 401)
             self.assertEqual(missing.json(), {'status': 'unauthorized'})
+            posted = client.post('/session', follow_redirects=False)
+            self.assertEqual(posted.status_code, 401)
+            slashed = client.get('/session/', follow_redirects=False)
+            self.assertEqual(slashed.status_code, 401)
+            for method in ('HEAD', 'OPTIONS', 'POST'):
+                with self.subTest(path='/api/people', method=method):
+                    response = client.request(method, '/api/people')
+                    self.assertEqual(response.status_code, 401)
             framed = client.get('/api/people', headers={'Sec-Fetch-Dest': 'iframe'})
             self.assertEqual(framed.status_code, 401)
             self.assertIn(EXPIRED, framed.text)
@@ -145,6 +154,10 @@ class RemoteSessionTests(unittest.TestCase):
             opened = client.get('/api/people', headers={'Cookie': f'{remote_access.COOKIE_NAME}={value}'})
         self.assertEqual(opened.status_code, 200)
         self.assertEqual(opened.headers['content-security-policy'], REMOTE_CSP)
+        with self.remote() as client:
+            root = client.get('/', headers={'Cookie': f'{remote_access.COOKIE_NAME}={value}'})
+        self.assertEqual(root.status_code, 200)
+        self.assertIn('text/html', root.headers['content-type'])
 
         secure = remote_access.RemoteConfig(
             port=REMOTE.port,
@@ -332,6 +345,12 @@ class RemoteSessionTests(unittest.TestCase):
         self.assertIn("frame-ancestors 'none'", denied.headers['content-security-policy'])
 
     def test_remote_websocket_without_session_is_refused(self):
+        # Distinct from the guard's 1008 and from an unmatched route's 1000, so a
+        # guard that always closed would not satisfy the accepted branch.
+        @self.app.websocket('/ws-probe')
+        async def probe(websocket: WebSocket):
+            await websocket.close(1001)
+
         refused = asyncio.run(call_asgi(self.app, self.websocket_scope(), self.websocket_receive()))
         self.assertEqual(refused[0], {'type': 'websocket.close', 'code': 1008})
         foreign = asyncio.run(call_asgi(
@@ -343,16 +362,64 @@ class RemoteSessionTests(unittest.TestCase):
         session = remote_access.mint_session(REMOTE.secret, now=int(time.time()))
         accepted = asyncio.run(call_asgi(
             self.app,
-            self.websocket_scope(headers=[
+            self.websocket_scope(path='/ws-probe', headers=[
                 (b'host', b'therowebots.com:8081'),
                 (b'cookie', f'ps_session={session}'.encode()),
             ]),
             self.websocket_receive(),
         ))
-        self.assertEqual(accepted[0]['type'], 'websocket.close')
-        self.assertNotEqual(accepted[0].get('code'), 1008)
-        local = asyncio.run(call_asgi(self.app, self.websocket_scope(port=8091), self.websocket_receive()))
-        self.assertNotEqual(local[0].get('code'), 1008)
+        self.assertEqual(accepted[0], {'type': 'websocket.close', 'code': 1001, 'reason': ''})
+        local = asyncio.run(call_asgi(
+            self.app, self.websocket_scope(path='/ws-probe', port=8091), self.websocket_receive(),
+        ))
+        self.assertEqual(local[0], {'type': 'websocket.close', 'code': 1001, 'reason': ''})
+
+    def test_http_and_websocket_take_the_last_session_cookie(self):
+        valid = remote_access.mint_session(REMOTE.secret, now=int(time.time()))
+        last_valid = f'ps_session=not-a-session; ps_session={valid}'
+        last_invalid = f'ps_session={valid}; ps_session=not-a-session'
+        with self.remote() as client:
+            self.assertEqual(client.get('/api/people', headers={'Cookie': last_valid}).status_code, 200)
+            self.assertEqual(client.get('/api/people', headers={'Cookie': last_invalid}).status_code, 401)
+        forwarded = {'type': 'websocket.close', 'code': 1001, 'reason': ''}
+
+        @self.app.websocket('/ws-cookie')
+        async def probe(websocket: WebSocket):
+            await websocket.close(1001)
+
+        accepted = asyncio.run(call_asgi(
+            self.app,
+            self.websocket_scope(path='/ws-cookie', headers=[
+                (b'host', b'therowebots.com:8081'),
+                (b'cookie', last_valid.encode()),
+            ]),
+            self.websocket_receive(),
+        ))
+        refused = asyncio.run(call_asgi(
+            self.app,
+            self.websocket_scope(path='/ws-cookie', headers=[
+                (b'host', b'therowebots.com:8081'),
+                (b'cookie', last_invalid.encode()),
+            ]),
+            self.websocket_receive(),
+        ))
+        self.assertEqual(accepted[0], forwarded)
+        self.assertEqual(refused[0], {'type': 'websocket.close', 'code': 1008})
+
+    def test_empty_frame_ancestors_csp_is_none(self):
+        empty = remote_access.RemoteConfig(
+            port=REMOTE.port,
+            host=REMOTE.host,
+            remote_hosts=REMOTE.remote_hosts,
+            frame_ancestors=(),
+            allow_settings=False,
+            secret=REMOTE.secret,
+        )
+        session = remote_access.mint_session(REMOTE.secret, now=int(time.time()))
+        with self.remote(remote_app(self.library, empty)) as client:
+            response = client.get('/api/people', headers={'Cookie': f'ps_session={session}'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['content-security-policy'], LOCAL_CSP)
 
     def assert_session_cookie(self, header, *, secure):
         parts = [part.strip() for part in header.split(';')]
@@ -363,14 +430,14 @@ class RemoteSessionTests(unittest.TestCase):
         self.assertIn('Max-Age=28800', parts)
         self.assertEqual(secure, 'Secure' in parts)
 
-    def websocket_scope(self, *, port=8092, headers=None):
+    def websocket_scope(self, *, port=8092, path='/api/people', headers=None):
         return {
             'type': 'websocket',
             'asgi': {'version': '3.0', 'spec_version': '2.3'},
             'http_version': '1.1',
             'scheme': 'ws',
-            'path': '/api/people',
-            'raw_path': b'/api/people',
+            'path': path,
+            'raw_path': path.encode(),
             'query_string': b'',
             'headers': headers if headers is not None else [(b'host', b'therowebots.com:8081')],
             'client': ('203.0.113.9', 1),

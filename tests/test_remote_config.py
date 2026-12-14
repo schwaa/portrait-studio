@@ -51,6 +51,7 @@ class RemoteConfigTests(unittest.TestCase):
             ('remote_hosts-noport', 'remote_hosts', {'remote_hosts': ['therowebots.com']}),
             ('remote_hosts-path', 'remote_hosts', {'remote_hosts': ['therowebots.com:8081/admin']}),
             ('frame_ancestors', 'frame_ancestors', {'frame_ancestors': ['http://therowebots.com:8080/app']}),
+            ('frame_ancestors-empty', 'frame_ancestors', {'frame_ancestors': []}),
             ('PORTRAIT_STUDIO_TICKET_SECRET-missing', 'PORTRAIT_STUDIO_TICKET_SECRET', {'env_text': 'OTHER=x\n'}),
             (
                 'PORTRAIT_STUDIO_TICKET_SECRET-short',
