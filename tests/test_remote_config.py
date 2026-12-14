@@ -1,4 +1,4 @@
-"""Remote access configuration and the fail-closed second listener."""
+"""Remote access configuration and the two-listener startup."""
 
 import io
 import logging
@@ -8,10 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
-
 import remote_access
-from portrait_studio import StudioConnection, create_app, main
+from portrait_studio import main
 
 SECRET = 'UNIQUESECRETVALUE-SHOULD-NOT-LEAK-123456'
 LOCAL_PORT = 8091
@@ -73,11 +71,76 @@ class RemoteConfigTests(unittest.TestCase):
         with self.subTest(name='port-equals-default-local'):
             with self.assertRaises(ValueError) as raised:
                 remote_access.load_remote(self.write(self.table(env, port=LOCAL_PORT)))
-            self.assertIn('port', str(raised.exception))
+            self.assertIn('remote.port', str(raised.exception))
         with self.subTest(name='port-equals-passed-local'):
             with self.assertRaises(ValueError) as raised:
                 remote_access.load_remote(self.write(self.table(env, port=18091)), local_port=18091)
-            self.assertIn('port', str(raised.exception))
+            self.assertIn('remote.port', str(raised.exception))
+
+    def test_frame_ancestor_rejects_csp_metacharacters(self):
+        env = self.root / 'ticket.env'
+        env.write_text(f'PORTRAIT_STUDIO_TICKET_SECRET={SECRET}\n', encoding='utf-8')
+        origins = (
+            'http://a.com;script-src',
+            'http://a.com,script-src',
+            "http://a.com'script-src",
+        )
+        for origin in origins:
+            with self.subTest(origin=origin):
+                with self.assertRaises(ValueError) as raised:
+                    remote_access.load_remote(self.write(self.table(env, frame_ancestors=[origin])))
+                self.assertIn('frame_ancestors', str(raised.exception))
+                self.assertNotIn(origin, str(raised.exception))
+
+    def test_secret_strips_unquoted_comment_and_keeps_quoted_hash(self):
+        env = self.root / 'ticket.env'
+        env.write_text(f'PORTRAIT_STUDIO_TICKET_SECRET={SECRET} # note\n', encoding='utf-8')
+        loaded = remote_access.load_remote(self.write(self.table(env)))
+        self.assertEqual(loaded.secret, SECRET.encode())
+        env.write_text(f'export PORTRAIT_STUDIO_TICKET_SECRET={SECRET} # note\n', encoding='utf-8')
+        loaded = remote_access.load_remote(self.write(self.table(env)))
+        self.assertEqual(loaded.secret, SECRET.encode())
+        quoted = f'{SECRET}#kept'
+        env.write_text(f'PORTRAIT_STUDIO_TICKET_SECRET="{quoted}" # note\n', encoding='utf-8')
+        loaded = remote_access.load_remote(self.write(self.table(env)))
+        self.assertEqual(loaded.secret, quoted.encode())
+        env.write_text(f"PORTRAIT_STUDIO_TICKET_SECRET='{quoted}'\n", encoding='utf-8')
+        loaded = remote_access.load_remote(self.write(self.table(env)))
+        self.assertEqual(loaded.secret, quoted.encode())
+
+    def test_main_closes_sockets_when_config_raises(self):
+        env = self.root / 'ticket.env'
+        env.write_text(f'PORTRAIT_STUDIO_TICKET_SECRET={SECRET}\n', encoding='utf-8')
+        config = self.write(self.table(env, port=18092))
+        library = self.root / 'people'
+        library.mkdir()
+        closed = []
+
+        class Sock:
+            def close(self):
+                closed.append(self)
+
+        made = []
+
+        def bind(host, port):
+            sock = Sock()
+            made.append((host, port, sock))
+            return sock
+
+        argv = [
+            'portrait_studio', '--config', str(config), '--library', str(library),
+            '--host', '127.0.0.1', '--port', '18091',
+        ]
+        with (
+            patch('sys.argv', argv),
+            patch('portrait_studio._bind_socket', bind),
+            patch('portrait_studio.uvicorn.Config', side_effect=RuntimeError('config failed')),
+            patch('portrait_studio.uvicorn.Server.run', side_effect=AssertionError('server must not run')),
+            self.assertRaises(RuntimeError),
+        ):
+            main()
+        self.assertEqual([(host, port) for host, port, _ in made], [('127.0.0.1', 18091), ('0.0.0.0', 18092)])
+        self.assertEqual(closed, [sock for _, _, sock in made])
 
     def test_secret_never_in_repr_or_error(self):
         env = self.root / 'ticket.env'
@@ -95,33 +158,6 @@ class RemoteConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError) as raised:
             remote_access.load_remote(self.write(self.table(env, frame_ancestors=['not-an-origin'])))
         self.assertNotIn(SECRET, str(raised.exception))
-
-    def test_remote_port_fails_closed_until_authenticated(self):
-        library = self.root / 'people'
-        library.mkdir()
-        remote = remote_access.RemoteConfig(
-            port=REMOTE_PORT,
-            host='0.0.0.0',
-            remote_hosts=('therowebots.com:8081',),
-            frame_ancestors=('http://therowebots.com:8080',),
-            secret=SECRET.encode(),
-        )
-        app = create_app(StudioConnection(), library, bind_host='127.0.0.1', remote=remote)
-        paths = ('/', '/api/people', '/api/people/ada/stills/front.png', '/session', '/session?ticket=abc.def&next=/')
-        with TestClient(app, base_url=f'http://127.0.0.1:{REMOTE_PORT}') as client:
-            for path in paths:
-                for headers in ({}, {'Cookie': 'ps_session=present'}):
-                    with self.subTest(path=path, headers=headers):
-                        response = client.get(path, headers=headers)
-                        self.assertEqual(response.status_code, 503)
-                        self.assertEqual(response.json(), {'status': 'unavailable'})
-                        self.assertEqual(response.headers['x-content-type-options'], 'nosniff')
-                        self.assertEqual(response.headers['cache-control'], 'no-store')
-            foreign = client.get('/api/people', headers={'Host': 'therowebots.com:8081'})
-            self.assertEqual(foreign.status_code, 503)
-        with TestClient(app, base_url=f'http://127.0.0.1:{LOCAL_PORT}') as client:
-            self.assertEqual(client.get('/api/people').status_code, 200)
-            self.assertEqual(client.get('/api/people', headers={'Host': 'therowebots.com:8081'}).status_code, 403)
 
     def test_main_serves_configured_sockets(self):
         env = self.root / 'ticket.env'

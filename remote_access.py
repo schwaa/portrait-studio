@@ -93,28 +93,37 @@ class NonceStore:
 
 
 class FailureLimiter:
-    def __init__(self, limit: int = 10, window: int = 60):
+    def __init__(self, limit: int = 10, window: int = 60, clients: int = 4096):
         self.limit = limit
         self.window = window
+        self.clients = clients
         self._lock = threading.Lock()
         self._hits: dict[str, list[float]] = {}
 
     def blocked(self, client: str, now: float) -> bool:
         with self._lock:
-            self._prune(client, now)
+            self._sweep(now)
+            if client not in self._hits and len(self._hits) >= self.clients:
+                return True
             return len(self._hits.get(client, ())) >= self.limit
 
     def record(self, client: str, now: float) -> None:
         with self._lock:
-            self._prune(client, now)
+            self._sweep(now)
+            if client not in self._hits and len(self._hits) >= self.clients:
+                return
             self._hits.setdefault(client, []).append(now)
 
-    def _prune(self, client: str, now: float) -> None:
-        kept = [stamp for stamp in self._hits.get(client, ()) if now - stamp < self.window]
-        if kept:
-            self._hits[client] = kept
-        else:
-            self._hits.pop(client, None)
+    def _sweep(self, now: float) -> None:
+        stale = []
+        for key, stamps in self._hits.items():
+            kept = [stamp for stamp in stamps if now - stamp < self.window]
+            if kept:
+                self._hits[key] = kept
+            else:
+                stale.append(key)
+        for key in stale:
+            del self._hits[key]
 
 
 class RedactTicket(logging.Filter):
@@ -282,7 +291,7 @@ def _frame_ancestors(value: object) -> tuple[str, ...]:
 
 
 def _frame_ancestor(value: object) -> str:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or any(char in value for char in ";,'"):
         raise ValueError('remote.frame_ancestors entries must be an HTTP(S) origin')
     try:
         origin = validated_origin(value)
@@ -337,6 +346,13 @@ def _secret_from_env(text: str) -> str | None:
 
 
 def _unquote(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
-        return value[1:-1]
+    value = value.strip()
+    if value[:1] in {'"', "'"}:
+        quote = value[0]
+        end = value.find(quote, 1)
+        if end != -1:
+            return value[1:end]
+    comment = value.find(' #')
+    if comment != -1:
+        return value[:comment].rstrip()
     return value

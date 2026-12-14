@@ -205,6 +205,20 @@ class RemoteAccessTests(unittest.TestCase):
         self.assertTrue(limiter.blocked(client, now + 59.999))
         self.assertFalse(limiter.blocked(client, now + 60))
 
+    def test_limiter_caps_distinct_clients_fail_closed(self):
+        limiter = remote_access.FailureLimiter()
+        now = 1_000.0
+        for index in range(4096):
+            client = f'198.51.{index // 256}.{index % 256}'
+            self.assertFalse(limiter.blocked(client, now))
+            limiter.record(client, now)
+        fresh = '203.0.113.9'
+        self.assertTrue(limiter.blocked(fresh, now))
+        limiter.record(fresh, now)
+        self.assertTrue(limiter.blocked(fresh, now))
+        self.assertFalse(limiter.blocked('198.51.0.0', now))
+        self.assertFalse(limiter.blocked(fresh, now + 60))
+
     def test_redact_ticket_filter(self):
         filt = remote_access.RedactTicket()
         record = logging.LogRecord(
