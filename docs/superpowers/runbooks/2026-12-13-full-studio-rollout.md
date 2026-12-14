@@ -135,7 +135,7 @@ curl -s -o /dev/null -w '%{http_code}' -H 'Host: therowebots.com:8081' http://12
 
 ## 8. Phone checks
 
-On the phone, tap **Update ready**, or close the PWA and open it again, so the new shell loads. Until that happens the Studio tab has no **Full Studio** button.
+On the phone, close the PWA and open `http://therowebots.com:8080` again (pull to refresh or reload if it is in a browser tab) so the new shell loads. Do not wait for an **Update ready** button: that prompt only exists after a service worker registers, and browsers do not register one on plain HTTP at a public address, so it will not appear here. Until the page reloads the Studio tab has no **Full Studio** button.
 
 Then open `http://therowebots.com:8080`. Do not open the PWA by the LAN address or the tailnet name. A different host name is a different site, and the session cookie will not stay signed in. The native Studio tab still works from any address.
 
