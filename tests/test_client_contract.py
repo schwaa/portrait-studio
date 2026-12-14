@@ -391,9 +391,19 @@ class CharacterPageContractTests(StudioHarness, unittest.TestCase):
         not_ready = self.client.get(f'{self.route}/{job_id}/preview')
         self.assertEqual(not_ready.status_code, 409, not_ready.text)
         validate_response(not_ready, document, preview_path, 'get')
+        thumb_not_ready = self.client.get(f'{self.route}/{job_id}/thumbnail')
+        self.assertEqual(thumb_not_ready.status_code, 409, thumb_not_ready.text)
+        validate_response(thumb_not_ready, document, thumb_path, 'get')
         bad_job = self.client.get(f'{self.route}/not-a-uuid/preview')
         self.assertEqual(bad_job.status_code, 422, bad_job.text)
         validate_response(bad_job, document, preview_path, 'get')
+        missing_id = uuid4().hex
+        for label, path in (('preview', preview_path), ('thumbnail', thumb_path)):
+            with self.subTest(missing=label):
+                missing_job = self.client.get(f'{self.route}/{missing_id}/{label}')
+                self.assertEqual(missing_job.status_code, 404, missing_job.text)
+                self.assertEqual(missing_job.json()['detail'], 'Edit not found.')
+                validate_response(missing_job, document, path, 'get')
         self.state = 'done'
         finished = self.client.get(f'{self.route}/{job_id}')
         self.assertEqual(finished.json()['status'], 'done', finished.text)
@@ -419,6 +429,10 @@ class CharacterPageContractTests(StudioHarness, unittest.TestCase):
         images = [path for path in (edit_root(self.library) / person_id / job_id).iterdir()
                   if path.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}]
         self.assertEqual(len(images), 1)
+        undecodable = self.client.get(f'{self.route}/{job_id}/thumbnail')
+        self.assertEqual(undecodable.status_code, 422, undecodable.text)
+        self.assertIsInstance(undecodable.json()['detail'], str)
+        validate_response(undecodable, document, thumb_path, 'get')
         images[0].write_bytes(tiny_png())
         thumbnail = self.client.get(f'{self.route}/{job_id}/thumbnail')
         self.assertEqual(thumbnail.status_code, 200, thumbnail.text)

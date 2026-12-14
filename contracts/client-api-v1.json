@@ -719,6 +719,17 @@
               }
             }
           },
+          "413": {
+            "description": "The request body exceeds the server body limit of 64 MiB. A Content-Length above the limit is rejected before the route runs as plain text. A chunked body without Content-Length is rejected as JSON with detail Content Too Large.",
+            "content": {
+              "text/plain": {
+                "schema": {"type": "string", "const": "Content Too Large"}
+              },
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
           "422": {
             "description": "photo is missing, empty, or longer than 256 characters. detail is an array of validation errors, not a string.",
             "content": {
@@ -767,6 +778,17 @@
           "404": {
             "description": "No readable character with that id.",
             "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds the server body limit of 64 MiB. A Content-Length above the limit is rejected before the route runs as plain text. A chunked body without Content-Length is rejected as JSON with detail Content Too Large.",
+            "content": {
+              "text/plain": {
+                "schema": {"type": "string", "const": "Content Too Large"}
+              },
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/ErrorBody"}
               }
@@ -846,6 +868,17 @@
           "404": {
             "description": "No readable character with that id.",
             "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "413": {
+            "description": "The request body exceeds the server body limit of 64 MiB. A Content-Length above the limit is rejected before the route runs as plain text. A chunked body without Content-Length is rejected as JSON with detail Content Too Large.",
+            "content": {
+              "text/plain": {
+                "schema": {"type": "string", "const": "Content Too Large"}
+              },
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/ErrorBody"}
               }
