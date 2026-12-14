@@ -2,8 +2,10 @@
 
 import argparse
 import json
+import logging
 import os
 import re
+import socket
 import tomllib
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address, IPv4Network
@@ -19,6 +21,7 @@ from fastapi.responses import JSONResponse, Response
 from episode_planner import planner_routes
 from provider_http import TRANSPORT_ERRORS
 from reference_sets import reference_set_routes
+from remote_access import RedactTicket, RemoteConfig, load_remote
 from studio_edits import StudioEditor
 from training import training_routes
 from urls import remote_key_requires_https, validated_origin
@@ -170,7 +173,13 @@ def probe_connection(config: StudioConnection, opener) -> dict:
     return {'status': 'connected', 'films': [{'id': f['id'], 'name': f['name']} for f in films]}
 
 
-def create_app(config: StudioConnection, library: Path, *, bind_host: str = '127.0.0.1') -> FastAPI:
+def create_app(
+    config: StudioConnection,
+    library: Path,
+    *,
+    bind_host: str = '127.0.0.1',
+    remote: RemoteConfig | None = None,
+) -> FastAPI:
     app = FastAPI(title='Portrait Studio', docs_url=None, redoc_url=None, max_body_size=MAX_BODY)
     host_pattern = re.compile(rf'(?:localhost|127\.0\.0\.1|{re.escape(bind_host)})(?::[0-9]+)?')
 
@@ -199,6 +208,17 @@ def create_app(config: StudioConnection, library: Path, *, bind_host: str = '127
         if len(hosts) != 1 or not host_pattern.fullmatch(hosts[0]):
             return guarded(JSONResponse({'status': 'forbidden'}, status_code=403), request.url.path)
         return guarded(await call_next(request), request.url.path)
+
+    if remote is not None:
+        @app.middleware('http')
+        async def remote_port_unavailable(request: Request, call_next):
+            server = request.scope.get('server')
+            if isinstance(server, (list, tuple)) and len(server) > 1 and server[1] == remote.port:
+                response = JSONResponse({'status': 'unavailable'}, status_code=503)
+                response.headers['X-Content-Type-Options'] = 'nosniff'
+                response.headers['Cache-Control'] = 'no-store'
+                return response
+            return await call_next(request)
 
     @app.get('/api/studio/config')
     def studio_config():
@@ -261,14 +281,45 @@ def main():
     args = parser.parse_args()
     try:
         config = load_connection(args.config)
+        remote = load_remote(args.config, local_port=args.port)
     except tomllib.TOMLDecodeError as error:
         parser.error(f'invalid TOML in Portrait Studio config: {error}')
     except (TypeError, ValueError) as error:
         parser.error(str(error))
     except OSError as error:
         parser.error(f'unable to read Portrait Studio config: {error}')
-    app = create_app(config, args.library.expanduser().resolve(), bind_host=args.host)
-    uvicorn.run(app, host=args.host, port=args.port, proxy_headers=False)
+    app = create_app(config, args.library.expanduser().resolve(), bind_host=args.host, remote=remote)
+    sockets = [_bind_socket(args.host, args.port)]
+    try:
+        if remote is not None:
+            sockets.append(_bind_socket(remote.host, remote.port))
+    except BaseException:
+        for sock in sockets:
+            sock.close()
+        raise
+    server = uvicorn.Config(app, proxy_headers=False)
+    _install_ticket_redaction()
+    uvicorn.Server(server).run(sockets=sockets)
+
+
+def _bind_socket(host: str, port: int) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        sock.listen(2048)
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
+def _install_ticket_redaction() -> None:
+    # Config() already ran dictConfig, which replaces handlers but keeps logger filters.
+    # AccessFormatter reads record.args while formatting, so the logger filter redacts in time.
+    access = logging.getLogger('uvicorn.access')
+    if not any(isinstance(item, RedactTicket) for item in access.filters):
+        access.addFilter(RedactTicket())
 
 
 if __name__ == '__main__':

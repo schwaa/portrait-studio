@@ -7,3 +7,15 @@ auth = "required"
 #   IMAGINATION_STUDIO_ACCESS_KEY
 # The process reads that variable at startup. Remote keys are sent only over HTTPS;
 # literal loopback (127.0.0.1 or ::1) may use plain HTTP.
+
+# Remote listener for an embedded browser on another origin. Uncomment the table to enable it.
+# The secret itself lives only in the env file named below (variable PORTRAIT_STUDIO_TICKET_SECRET,
+# at least 32 characters). Do not put the secret in this file.
+# [remote]
+# port = 8092
+# host = "0.0.0.0"
+# remote_hosts = ["therowebots.com:8081"]
+# frame_ancestors = ["http://therowebots.com:8080"]
+# secure_cookie = false
+# allow_settings = false
+# secret_env_file = "/home/browe/.hermes/profiles/general/.env"

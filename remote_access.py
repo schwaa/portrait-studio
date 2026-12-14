@@ -1,4 +1,7 @@
-"""Signed ticket and session-cookie protocol. Wire format: contracts/session-ticket-v1.md."""
+"""Signed ticket protocol and the [remote] listener settings.
+
+Wire format: contracts/session-ticket-v1.md.
+"""
 
 import base64
 import hashlib
@@ -7,6 +10,12 @@ import json
 import logging
 import re
 import threading
+import tomllib
+from dataclasses import dataclass, field
+from ipaddress import IPv4Address
+from pathlib import Path
+
+from urls import validated_origin
 
 TICKET_TTL = 30
 SESSION_TTL = 28800
@@ -178,4 +187,156 @@ def _redact_args(args: object) -> object:
 def _redact_value(value: object) -> object:
     if isinstance(value, str):
         return _TICKET_QUERY.sub('ticket=REDACTED', value)
+    return value
+
+
+_SECRET_KEY = 'PORTRAIT_STUDIO_TICKET_SECRET'
+_REMOTE_KEYS = frozenset({
+    'port', 'host', 'remote_hosts', 'frame_ancestors', 'secure_cookie', 'allow_settings', 'secret_env_file',
+})
+
+
+@dataclass(frozen=True, kw_only=True)
+class RemoteConfig:
+    port: int
+    host: str = '0.0.0.0'
+    remote_hosts: tuple[str, ...]
+    frame_ancestors: tuple[str, ...]
+    secure_cookie: bool = False
+    allow_settings: bool = False
+    secret: bytes = field(repr=False)
+
+
+def load_remote(path: Path, *, local_port: int = 8091) -> RemoteConfig | None:
+    """Return the [remote] table, or None when the file has no such table."""
+    try:
+        with path.open('rb') as source:
+            config = tomllib.load(source)
+    except FileNotFoundError:
+        return None
+    remote = config.get('remote')
+    if remote is None:
+        return None
+    if not isinstance(remote, dict):
+        raise ValueError('remote must be a table')
+    unknown = set(remote) - _REMOTE_KEYS
+    if unknown:
+        raise ValueError(f'remote.{sorted(unknown)[0]} is not a remote setting')
+    if 'port' not in remote:
+        raise ValueError('remote.port is required')
+    port = _remote_port(remote['port'], local_port)
+    host = _remote_bind_host(remote.get('host', '0.0.0.0'))
+    remote_hosts = _remote_hosts(remote.get('remote_hosts'))
+    frame_ancestors = _frame_ancestors(remote.get('frame_ancestors', []))
+    secure_cookie = _remote_flag(remote, 'secure_cookie')
+    allow_settings = _remote_flag(remote, 'allow_settings')
+    secret = _read_ticket_secret(path, remote.get('secret_env_file'))
+    return RemoteConfig(
+        port=port,
+        host=host,
+        remote_hosts=remote_hosts,
+        frame_ancestors=frame_ancestors,
+        secure_cookie=secure_cookie,
+        allow_settings=allow_settings,
+        secret=secret,
+    )
+
+
+def _remote_port(value: object, local_port: int) -> int:
+    if type(value) is not int or not 1 <= value <= 65535:
+        raise ValueError('remote.port must be an integer from 1 to 65535')
+    if value == local_port:
+        raise ValueError('remote.port must not equal the local port')
+    return value
+
+
+def _remote_bind_host(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError('remote.host must be an IPv4 address')
+    try:
+        IPv4Address(value)
+    except ValueError as error:
+        raise ValueError('remote.host must be an IPv4 address') from error
+    return value
+
+
+def _remote_hosts(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value:
+        raise ValueError('remote.remote_hosts must be a non-empty list of host:port values')
+    return tuple(_remote_host(item) for item in value)
+
+
+def _remote_host(value: object) -> str:
+    if not isinstance(value, str) or '/' in value or value.count(':') != 1:
+        raise ValueError('remote.remote_hosts entries must be host:port without a path')
+    host, port_text = value.split(':')
+    if not host or not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
+        raise ValueError('remote.remote_hosts entries must be host:port without a path')
+    return f'{host.lower()}:{int(port_text)}'
+
+
+def _frame_ancestors(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise ValueError('remote.frame_ancestors must be a list of HTTP(S) origins')
+    return tuple(_frame_ancestor(item) for item in value)
+
+
+def _frame_ancestor(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError('remote.frame_ancestors entries must be an HTTP(S) origin')
+    try:
+        origin = validated_origin(value)
+    except ValueError as error:
+        raise ValueError('remote.frame_ancestors entries must be an HTTP(S) origin') from error
+    if not origin:
+        raise ValueError('remote.frame_ancestors entries must be an HTTP(S) origin')
+    return origin
+
+
+def _remote_flag(table: dict, key: str) -> bool:
+    if key not in table:
+        return False
+    if type(table[key]) is not bool:
+        raise ValueError(f'remote.{key} must be a boolean')
+    return table[key]
+
+
+def _read_ticket_secret(config_path: Path, env_file: object) -> bytes:
+    if not isinstance(env_file, str) or not env_file.strip():
+        raise ValueError('remote.secret_env_file is required')
+    secret_path = Path(env_file)
+    if not secret_path.is_absolute():
+        secret_path = config_path.parent / secret_path
+    try:
+        text = secret_path.read_text(encoding='utf-8')
+    except FileNotFoundError as error:
+        raise ValueError('remote.secret_env_file is missing') from error
+    except (OSError, UnicodeError) as error:
+        raise ValueError('remote.secret_env_file cannot be read') from error
+    secret = _secret_from_env(text)
+    if secret is None:
+        raise ValueError('PORTRAIT_STUDIO_TICKET_SECRET is missing')
+    if len(secret) < 32:
+        raise ValueError('PORTRAIT_STUDIO_TICKET_SECRET must be at least 32 characters')
+    return secret.encode('utf-8')
+
+
+def _secret_from_env(text: str) -> str | None:
+    found = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('export '):
+            line = line[len('export '):].strip()
+        key, separator, value = line.partition('=')
+        if not separator or key.strip() != _SECRET_KEY:
+            continue
+        found = _unquote(value.strip())
+    return found
+
+
+def _unquote(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+        return value[1:-1]
     return value
