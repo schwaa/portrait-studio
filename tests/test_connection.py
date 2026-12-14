@@ -162,9 +162,9 @@ class ConnectionTests(unittest.TestCase):
     def test_library_argument_is_resolved(self):
         seen = {}
 
-        def capture(config, library, bind_host='127.0.0.1'):
+        def capture(config, library, bind_host='127.0.0.1', token=None):
             seen['library'] = library
-            return create_app(config, library, bind_host=bind_host)
+            return create_app(config, library, bind_host=bind_host, token=token)
 
         argv = ['portrait_studio', '--config', str(self.config_path), '--library', '.']
         with patch('sys.argv', argv), patch('portrait_studio.uvicorn.run'), patch('portrait_studio.create_app', side_effect=capture):

@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address, IPv4Network
@@ -16,6 +17,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
+from auth import exposure_warning, install_token_guard, load_api_token
 from episode_planner import planner_routes
 from errors import install_error_handlers
 from provider_http import TRANSPORT_ERRORS
@@ -171,9 +173,11 @@ def probe_connection(config: StudioConnection, opener) -> dict:
     return {'status': 'connected', 'films': [{'id': f['id'], 'name': f['name']} for f in films]}
 
 
-def create_app(config: StudioConnection, library: Path, *, bind_host: str = '127.0.0.1') -> FastAPI:
+def create_app(config: StudioConnection, library: Path, *, bind_host: str = '127.0.0.1',
+               token: str | None = None) -> FastAPI:
     app = FastAPI(title='Portrait Studio', docs_url=None, redoc_url=None, max_body_size=MAX_BODY)
     install_error_handlers(app)
+    install_token_guard(app, token)  # registered before the host check so the host check runs first
     host_pattern = re.compile(rf'(?:localhost|127\.0\.0\.1|{re.escape(bind_host)})(?::[0-9]+)?')
 
     def asset_handler(filename, content_type):
@@ -269,7 +273,13 @@ def main():
         parser.error(str(error))
     except OSError as error:
         parser.error(f'unable to read Portrait Studio config: {error}')
-    app = create_app(config, args.library.expanduser().resolve(), bind_host=args.host)
+    try:
+        token = load_api_token()
+    except ValueError as error:
+        parser.error(str(error))
+    if warning := exposure_warning(args.host, token):
+        print(warning, file=sys.stderr)
+    app = create_app(config, args.library.expanduser().resolve(), bind_host=args.host, token=token)
     uvicorn.run(app, host=args.host, port=args.port, proxy_headers=False)
 
 
