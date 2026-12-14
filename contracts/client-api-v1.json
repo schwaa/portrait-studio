@@ -1168,10 +1168,17 @@
         "type": "object",
         "required": ["detail"],
         "properties": {
-          "detail": {
+          "detail": {"type": "string", "maxLength": 200},
+          "errors": {
             "type": "array",
-            "minItems": 1,
-            "items": {"type": "object"}
+            "items": {
+              "type": "object",
+              "required": ["loc", "msg"],
+              "properties": {
+                "loc": {"type": "array", "items": {"type": ["string", "integer"]}},
+                "msg": {"type": "string"}
+              }
+            }
           }
         }
       },

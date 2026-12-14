@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from episode_planner import planner_routes
+from errors import install_error_handlers
 from provider_http import TRANSPORT_ERRORS
 from reference_sets import reference_set_routes
 from studio_edits import StudioEditor
@@ -172,6 +173,7 @@ def probe_connection(config: StudioConnection, opener) -> dict:
 
 def create_app(config: StudioConnection, library: Path, *, bind_host: str = '127.0.0.1') -> FastAPI:
     app = FastAPI(title='Portrait Studio', docs_url=None, redoc_url=None, max_body_size=MAX_BODY)
+    install_error_handlers(app)
     host_pattern = re.compile(rf'(?:localhost|127\.0\.0\.1|{re.escape(bind_host)})(?::[0-9]+)?')
 
     def asset_handler(filename, content_type):
