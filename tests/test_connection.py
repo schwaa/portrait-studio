@@ -162,20 +162,12 @@ class ConnectionTests(unittest.TestCase):
     def test_library_argument_is_resolved(self):
         seen = {}
 
-        def capture(config, library, bind_host='127.0.0.1', remote=None):
+        def capture(config, library, bind_host='127.0.0.1'):
             seen['library'] = library
-            return create_app(config, library, bind_host=bind_host, remote=remote)
+            return create_app(config, library, bind_host=bind_host)
 
-        def stop(server, sockets=None):
-            for sock in sockets or []:
-                sock.close()
-
-        argv = ['portrait_studio', '--config', str(self.config_path), '--library', '.', '--port', '18094']
-        with (
-            patch('sys.argv', argv),
-            patch('portrait_studio.uvicorn.Server.run', stop),
-            patch('portrait_studio.create_app', side_effect=capture),
-        ):
+        argv = ['portrait_studio', '--config', str(self.config_path), '--library', '.']
+        with patch('sys.argv', argv), patch('portrait_studio.uvicorn.run'), patch('portrait_studio.create_app', side_effect=capture):
             main()
         self.assertEqual(seen['library'], Path('.').resolve())
         self.assertTrue(seen['library'].is_absolute())

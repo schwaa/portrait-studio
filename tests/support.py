@@ -13,7 +13,6 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from portrait_studio import StudioConnection, create_app
-from remote_access import RemoteConfig
 
 HEADERS = {'X-Portrait-Studio': 'person-package'}
 MARKER = HEADERS
@@ -71,32 +70,6 @@ def make_client(connection, library):
 
 def app_client(case, connection, library):
     return case.enterContext(make_client(connection, library))
-
-
-# Throwaway only. The real ticket secret never appears in tests.
-THROWAWAY_SECRET = b'throwaway-remote-session-secret-0123456789'
-REMOTE = RemoteConfig(
-    port=8092,
-    host='0.0.0.0',
-    remote_hosts=('therowebots.com:8081',),
-    frame_ancestors=('http://therowebots.com:8080',),
-    allow_settings=False,
-    secret=THROWAWAY_SECRET,
-)
-
-
-def remote_app(library, remote=None, *, bind_host='127.0.0.1'):
-    return create_app(StudioConnection(), library, bind_host=bind_host, remote=REMOTE if remote is None else remote)
-
-
-def remote_client(app, host='therowebots.com:8081', port=8092, *, client=('testclient', 50000)):
-    """Remote-port TestClient. base_url sets scope['server']; Host is only a header."""
-    return TestClient(
-        app,
-        base_url=f'http://127.0.0.1:{port}',
-        headers={'Host': host},
-        client=client,
-    )
 
 
 def wait_until(check, *, seconds=5, interval=0.05):

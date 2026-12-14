@@ -2,11 +2,8 @@
 
 import argparse
 import json
-import logging
 import os
 import re
-import socket
-import time
 import tomllib
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address, IPv4Network
@@ -17,28 +14,11 @@ from urllib.request import Request as UpstreamRequest
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
-from starlette.datastructures import Headers
-from starlette.requests import cookie_parser
+from fastapi.responses import JSONResponse, Response
 
 from episode_planner import planner_routes
 from provider_http import TRANSPORT_ERRORS
 from reference_sets import reference_set_routes
-from remote_access import (
-    COOKIE_NAME,
-    SESSION_TTL,
-    FailureLimiter,
-    NonceStore,
-    RedactTicket,
-    RemoteConfig,
-    TicketError,
-    is_blocked_setting,
-    load_remote,
-    mint_session,
-    safe_next,
-    session_valid,
-    verify_ticket,
-)
 from studio_edits import StudioEditor
 from training import training_routes
 from urls import remote_key_requires_https, validated_origin
@@ -190,83 +170,7 @@ def probe_connection(config: StudioConnection, opener) -> dict:
     return {'status': 'connected', 'films': [{'id': f['id'], 'name': f['name']} for f in films]}
 
 
-_EXPIRED_PAGE = (
-    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Session expired</title></head>'
-    '<body><p>Session expired. Close Full Studio and open it again.</p></body></html>'
-)
-_SETTINGS_PAGE = (
-    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Settings unavailable</title></head>'
-    '<body><p>Settings are not available in Full Studio.</p></body></html>'
-)
-
-
-def _on_remote_port(scope, remote) -> bool:
-    if remote is None:
-        return False
-    server = scope.get('server')
-    return isinstance(server, (list, tuple)) and len(server) > 1 and server[1] == remote.port
-
-
-def session_cookie(headers) -> str:
-    """Last ps_session wins, the same rule Starlette uses for request.cookies."""
-    cookies = {}
-    for raw in headers.getlist('cookie'):
-        cookies.update(cookie_parser(raw))
-    return cookies.get(COOKIE_NAME, '')
-
-
-def _wants_html(headers) -> bool:
-    if headers.get('sec-fetch-dest') in {'document', 'iframe'}:
-        return True
-    return 'text/html' in headers.get('accept', '')
-
-
-def _unauthorized(headers):
-    if _wants_html(headers):
-        return Response(_EXPIRED_PAGE, status_code=401, media_type='text/html; charset=utf-8')
-    return JSONResponse({'status': 'unauthorized'}, status_code=401)
-
-
-def _session_denied(headers, status_code):
-    """Ticket exchange failure: same navigation rule as other 401s, status unchanged."""
-    if _wants_html(headers):
-        response = Response(_EXPIRED_PAGE, status_code=status_code, media_type='text/html; charset=utf-8')
-    else:
-        response = JSONResponse({'status': 'unauthorized'}, status_code=status_code)
-    response.headers['Referrer-Policy'] = 'no-referrer'
-    return response
-
-
-class _RemoteScopeGuard:
-    """Refuse non-HTTP scopes on the remote port unless the session cookie is valid."""
-
-    def __init__(self, app, remote):
-        self.app = app
-        self.remote = remote
-
-    async def __call__(self, scope, receive, send):
-        if scope.get('type') in {'http', 'lifespan'} or not _on_remote_port(scope, self.remote):
-            await self.app(scope, receive, send)
-            return
-        headers = Headers(scope=scope)
-        hosts = headers.getlist('host')
-        cookie = session_cookie(headers)
-        allowed = len(hosts) == 1 and hosts[0] in self.remote.remote_hosts
-        signed_in = session_valid(self.remote.secret, cookie, now=int(time.time()))
-        if allowed and signed_in:
-            await self.app(scope, receive, send)
-            return
-        if scope.get('type') == 'websocket':
-            await send({'type': 'websocket.close', 'code': 1008})
-
-
-def create_app(
-    config: StudioConnection,
-    library: Path,
-    *,
-    bind_host: str = '127.0.0.1',
-    remote: RemoteConfig | None = None,
-) -> FastAPI:
+def create_app(config: StudioConnection, library: Path, *, bind_host: str = '127.0.0.1') -> FastAPI:
     app = FastAPI(title='Portrait Studio', docs_url=None, redoc_url=None, max_body_size=MAX_BODY)
     host_pattern = re.compile(rf'(?:localhost|127\.0\.0\.1|{re.escape(bind_host)})(?::[0-9]+)?')
 
@@ -280,76 +184,21 @@ def create_app(
 
         return static_asset
 
-    nonces = NonceStore()
-    limiter = FailureLimiter()
-    remote_ancestors = "'none'" if remote is None else ' '.join(remote.frame_ancestors) or "'none'"
-
-    def guarded(response, path, ancestors="'none'"):
+    def guarded(response, path):
         media = path.startswith('/api/people/') and '/stills/' in path
         response.headers['Cache-Control'] = 'no-cache' if media else 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Content-Security-Policy'] = (
-            "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; "
-            f'frame-ancestors {ancestors}'
+            "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
         )
         return response
 
-    async def remote_request(request: Request, call_next):
-        path = request.scope.get('path', request.url.path)
-        hosts = request.headers.getlist('host')
-        if len(hosts) != 1 or hosts[0] not in remote.remote_hosts:
-            return guarded(JSONResponse({'status': 'forbidden'}, status_code=403), path, remote_ancestors)
-        if request.method != 'GET' or path != '/session':
-            if not session_valid(remote.secret, session_cookie(request.headers), now=int(time.time())):
-                return guarded(_unauthorized(request.headers), path, remote_ancestors)
-            if not remote.allow_settings and is_blocked_setting(request.method, path):
-                return guarded(_settings_forbidden(path), path, remote_ancestors)
-        return guarded(await call_next(request), path, remote_ancestors)
-
-    def _settings_forbidden(path: str):
-        if '/api/' in re.sub(r'/+', '/', path):
-            return JSONResponse({'status': 'forbidden'}, status_code=403)
-        return Response(_SETTINGS_PAGE, status_code=403, media_type='text/html; charset=utf-8')
-
     @app.middleware('http')
     async def require_configured_host(request: Request, call_next):
-        if _on_remote_port(request.scope, remote):
-            return await remote_request(request, call_next)
         hosts = request.headers.getlist('host')
         if len(hosts) != 1 or not host_pattern.fullmatch(hosts[0]):
             return guarded(JSONResponse({'status': 'forbidden'}, status_code=403), request.url.path)
         return guarded(await call_next(request), request.url.path)
-
-    @app.get('/session', include_in_schema=False)
-    def exchange_session(request: Request, ticket: str = '', next: str = ''):
-        if remote is None or not _on_remote_port(request.scope, remote):
-            raise HTTPException(404)
-        now = time.time()
-        client = request.client.host if request.client is not None else ''
-        if limiter.blocked(client, now):
-            return _session_denied(request.headers, 429)
-        try:
-            nonce, exp = verify_ticket(remote.secret, ticket, now=int(now))
-            if not nonces.claim(nonce, exp, int(now)):
-                raise TicketError('rejected')
-        except TicketError:
-            limiter.record(client, now)
-            return _session_denied(request.headers, 401)
-        response = RedirectResponse(safe_next(next), status_code=303)
-        response.set_cookie(
-            COOKIE_NAME,
-            mint_session(remote.secret, now=int(now)),
-            max_age=SESSION_TTL,
-            httponly=True,
-            samesite='Lax',
-            path='/',
-            secure=remote.secure_cookie,
-        )
-        response.headers['Referrer-Policy'] = 'no-referrer'
-        return response
-
-    if remote is not None:
-        app.add_middleware(_RemoteScopeGuard, remote=remote)
 
     @app.get('/api/studio/config')
     def studio_config():
@@ -412,46 +261,14 @@ def main():
     args = parser.parse_args()
     try:
         config = load_connection(args.config)
-        remote = load_remote(args.config, local_port=args.port)
     except tomllib.TOMLDecodeError as error:
         parser.error(f'invalid TOML in Portrait Studio config: {error}')
     except (TypeError, ValueError) as error:
         parser.error(str(error))
     except OSError as error:
         parser.error(f'unable to read Portrait Studio config: {error}')
-    app = create_app(config, args.library.expanduser().resolve(), bind_host=args.host, remote=remote)
-    sockets = []
-    try:
-        sockets.append(_bind_socket(args.host, args.port))
-        if remote is not None:
-            sockets.append(_bind_socket(remote.host, remote.port))
-        server = uvicorn.Config(app, proxy_headers=False)
-        _install_ticket_redaction()
-    except BaseException:
-        for sock in sockets:
-            sock.close()
-        raise
-    uvicorn.Server(server).run(sockets=sockets)
-
-
-def _bind_socket(host: str, port: int) -> socket.socket:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((host, port))
-        sock.listen(2048)
-    except BaseException:
-        sock.close()
-        raise
-    return sock
-
-
-def _install_ticket_redaction() -> None:
-    # Config() already ran dictConfig, which replaces handlers but keeps logger filters.
-    # AccessFormatter reads record.args while formatting, so the logger filter redacts in time.
-    access = logging.getLogger('uvicorn.access')
-    if not any(isinstance(item, RedactTicket) for item in access.filters):
-        access.addFilter(RedactTicket())
+    app = create_app(config, args.library.expanduser().resolve(), bind_host=args.host)
+    uvicorn.run(app, host=args.host, port=args.port, proxy_headers=False)
 
 
 if __name__ == '__main__':

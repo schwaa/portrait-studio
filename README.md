@@ -103,14 +103,6 @@ With this checkout's environment: `venv/bin/ruff check .` and `venv/bin/python -
 
 The CI workflow runs the offline tests on Linux with Python 3.12 and FFmpeg. Tests use temporary libraries and local service fixtures, not real GPU providers.
 
-## Remote access (embedded in ImageBot)
-
-Portrait Studio can listen on a second socket, the remote port, so another origin can embed the whole app. The local port is unchanged and still has no sign-in. The remote port accepts a request only when the `Host` header is on the configured list, then only with a `ps_session` cookie from a short-lived ticket exchange (`GET /session`). The ticket format is the [session ticket contract](contracts/session-ticket-v1.md).
-
-The remote port is cleartext HTTP unless the owner adds TLS. Tickets and the session cookie cross the network unencrypted until that happens. Do not put the signing secret in `config.toml`, the docs, or the app. The process reads it from the environment variable `PORTRAIT_STUDIO_TICKET_SECRET` in the file named by `[remote] secret_env_file`.
-
-With `[remote] allow_settings = false` (the default), the remote port answers 403 for the settings pages (`/studio`, `/workflows`, `/vision`), for `/api/settings/` except `POST /api/settings/vision/backfill`, and for every method on `/api/studio/config` and `/api/studio/test`. The local port is never blocked. `allow_settings = true` removes the block. See `config.example.toml` for the `[remote]` keys.
-
 ## Client API contract
 
 `contracts/client-api-v1.json` is the published, versioned contract for client-visible routes (`info.version`). Changing a client-visible route requires updating that file and bumping `info.version`. Two tests enforce it: one checks that every contract path, method, and path or query parameter exists on the running app, and one drives the app and validates the responses of the exercised flow against the contract.
