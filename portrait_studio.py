@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse, Response
 
 from auth import exposure_warning, install_token_guard, load_api_token
 from episode_planner import planner_routes
-from errors import install_error_handlers
+from errors import install_error_handlers, install_served_schema
 from provider_http import TRANSPORT_ERRORS
 from reference_sets import reference_set_routes
 from studio_edits import StudioEditor
@@ -178,6 +178,7 @@ def create_app(config: StudioConnection, library: Path, *, bind_host: str = '127
     app = FastAPI(title='Portrait Studio', docs_url=None, redoc_url=None, openapi_url='/api/openapi.json',
                   max_body_size=MAX_BODY)
     install_error_handlers(app)
+    install_served_schema(app, authenticated=token is not None)
     install_token_guard(app, token)  # registered before the host check so the host check runs first
     host_pattern = re.compile(rf'(?:localhost|127\.0\.0\.1|{re.escape(bind_host)})(?::[0-9]+)?')
 

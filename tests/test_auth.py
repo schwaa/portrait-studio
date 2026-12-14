@@ -43,12 +43,38 @@ class BearerGuardTests(unittest.TestCase):
                 response = self.client.get('/api/people', headers={'Authorization': value.encode('latin-1', 'replace')})
                 self.assertEqual(response.status_code, 401)
 
+    def test_bearer_scheme_is_case_insensitive_and_head_is_guarded(self):
+        self.assertEqual(self.client.get('/api/people', headers={'Authorization': f'bearer {TOKEN}'}).status_code, 200)
+        self.assertEqual(self.client.head('/api/people').status_code, 401)
+
+    def test_bad_host_is_refused_before_the_token_is_checked(self):
+        for headers in ({'Host': 'evil.example'}, {'Host': 'evil.example', 'Authorization': f'Bearer {TOKEN}'}):
+            with self.subTest(headers=sorted(headers)):
+                self.assertEqual(self.client.get('/api/people', headers=headers).status_code, 403)
+
+    def test_served_schema_matches_the_contract_shapes(self):
+        schema = self.client.get('/api/openapi.json', headers={'Authorization': f'Bearer {TOKEN}'}).json()
+        self.assertEqual(schema['components']['securitySchemes']['bearer'], {'type': 'http', 'scheme': 'bearer'})
+        self.assertEqual(schema['security'], [{'bearer': []}])
+        validation = schema['components']['schemas']['HTTPValidationError']
+        self.assertEqual(validation['properties']['detail']['type'], 'string')
+        self.assertIn('errors', validation['properties'])
+
     def test_openapi_schema_is_served_only_behind_the_guard(self):
         self.assertEqual(self.client.get('/openapi.json').status_code, 404)
         self.assertEqual(self.client.get('/api/openapi.json').status_code, 401)
         schema = self.client.get('/api/openapi.json', headers={'Authorization': f'Bearer {TOKEN}'})
         self.assertEqual(schema.status_code, 200)
         self.assertIn('/api/people', schema.json()['paths'])
+
+
+class UnauthenticatedSchemaTests(unittest.TestCase):
+    def test_schema_without_a_token_has_no_security_requirement(self):
+        client = self.enterContext(TestClient(create_app(StudioConnection(), temp_library(self)), base_url=LOCALHOST))
+        schema = client.get('/api/openapi.json').json()
+        self.assertNotIn('security', schema)
+        self.assertNotIn('securitySchemes', schema['components'])
+        self.assertEqual(schema['components']['schemas']['HTTPValidationError']['properties']['detail']['type'], 'string')
 
 
 class LoadTokenTests(unittest.TestCase):

@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -9,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 from PIL import Image
 
@@ -555,6 +557,38 @@ class CharacterPageContractTests(StudioHarness, unittest.TestCase):
         self.assertEqual(missing.status_code, 404, missing.text)
         validate_response(missing, document, path, 'get')
 
+class AuthenticatedContractTests(unittest.TestCase):
+    def test_every_published_operation_documents_its_401(self):
+        document = json.loads(CONTRACT_PATH.read_text(encoding='utf-8'))
+        token = 'T' * 40
+        guarded = self.enterContext(TestClient(
+            create_app(StudioConnection(), temp_dir(self) / 'people', token=token), base_url='http://localhost'))
+        for path, item in document['paths'].items():
+            for method in item:
+                if method not in HTTP_METHODS:
+                    continue
+                url = re.sub(r'\{[^}]+\}', 'x', path)
+                with self.subTest(method=method, path=path):
+                    response = guarded.request(method.upper(), url, headers=REQUEST_HEADERS)
+                    self.assertEqual(response.status_code, 401)
+                    validate_response(response, document, path, method)
+                    declared = deref(document, document['paths'][path][method])['responses']['401']
+                    self.assertIn('WWW-Authenticate', declared['headers'])
+                    self.assertEqual(response.headers['www-authenticate'], 'Bearer')
+
+    def test_undocumented_statuses_added_by_review_are_declared(self):
+        document = json.loads(CONTRACT_PATH.read_text(encoding='utf-8'))
+
+        def declared(path, method):
+            return set(document['paths'][path][method]['responses'])
+
+        self.assertLessEqual({'422'}, declared('/api/people', 'get'))
+        self.assertLessEqual({'422'}, declared('/api/video-frames/{clip_id}', 'delete'))
+        self.assertLessEqual({'422', '500'}, declared('/api/people/{person_id}/edits/{job_id}', 'delete'))
+        for path, method in (('/api/people/{person_id}/edits', 'post'), ('/api/people/{person_id}/edits/{job_id}/save', 'post')):
+            self.assertIn('413', declared(path, method))
+
+
 class EditFlowContractTests(StudioHarness, unittest.TestCase):
     def contract(self):
         return json.loads(CONTRACT_PATH.read_text(encoding='utf-8'))
@@ -605,6 +639,20 @@ class EditFlowContractTests(StudioHarness, unittest.TestCase):
         self.assertEqual(deleted.status_code, 204, deleted.text)
         validate_response(deleted, document, item, 'delete')
         validate_response(self.client.delete(f'{self.route}/{job_id}', headers=REQUEST_HEADERS), document, item, 'delete')
+
+    def test_documented_422s_are_what_the_server_returns(self):
+        document = self.contract()
+        cases = (
+            ('/api/people', 'get', self.client.get('/api/people', params={'limit': 0})),
+            ('/api/people', 'get', self.client.get('/api/people', params={'sort': 'bad'})),
+            ('/api/video-frames/{clip_id}', 'delete', self.client.delete('/api/video-frames/not-a-clip', headers=REQUEST_HEADERS)),
+            ('/api/people/{person_id}/edits/{job_id}', 'delete',
+             self.client.delete(f'{self.route}/not-a-uuid', headers=REQUEST_HEADERS)),
+        )
+        for path, method, response in cases:
+            with self.subTest(path=path, method=method):
+                self.assertEqual(response.status_code, 422, response.text)
+                validate_response(response, document, path, method)
 
     def test_import_photos_matches_the_contract_and_skips_duplicates(self):
         document = self.contract()
