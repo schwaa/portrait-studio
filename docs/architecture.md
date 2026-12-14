@@ -8,7 +8,7 @@ The standalone FastAPI app serves a searchable library, photo and video-frame im
 
 A [person package](person-package.md) is an independent folder copy, not a shared database or a link to a provider's uploads. The core imports and exports packages without calling any provider. ComfyUI and Slate are optional backend connectors; the ImageBot client and its proxy are built in ImageBot's repository.
 
-The client HTTP API is a published, versioned contract at `contracts/client-api-v1.json` (`info.version`). Version 1.1.0 adds the character-page routes for saved looks, reference-set views, the default photo, the description, and the profile. Changing a client-visible route requires updating that file and bumping `info.version`. Two tests enforce it: one checks that every contract path, method, and path or query parameter exists on the running app, and conformance tests drive the app, including the character-page routes, and validate those responses against the contract.
+The client HTTP API is a published, versioned contract at `contracts/client-api-v1.json` (`info.version`). Version 1.1.0 adds the character-page routes for saved looks, reference-set views, the default photo, the description, and the profile. Changing a client-visible route requires updating that file and bumping `info.version`. Every served operation must also be published in that file or listed with a reason in `contracts/ui-only-operations.json`; `tests/test_contract_coverage.py` fails otherwise. Two tests enforce it: one checks that every contract path, method, and path or query parameter exists on the running app, and conformance tests drive the app, including the character-page routes, and validate those responses against the contract.
 
 ## Target deployment
 

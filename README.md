@@ -105,7 +105,7 @@ The CI workflow runs the offline tests on Linux with Python 3.12 and FFmpeg. Tes
 
 ## Client API contract
 
-`contracts/client-api-v1.json` is the published, versioned contract for client-visible routes (`info.version`). Changing a client-visible route requires updating that file and bumping `info.version`. Two tests enforce it: one checks that every contract path, method, and path or query parameter exists on the running app, and one drives the app and validates the responses of the exercised flow against the contract.
+`contracts/client-api-v1.json` is the published, versioned contract for client-visible routes (`info.version`). Changing a client-visible route requires updating that file and bumping `info.version`. Every served operation must also be published in that file or listed with a reason in `contracts/ui-only-operations.json`; `tests/test_contract_coverage.py` fails otherwise. Two tests enforce it: one checks that every contract path, method, and path or query parameter exists on the running app, and one drives the app and validates the responses of the exercised flow against the contract.
 
 ## License
 

@@ -1,0 +1,249 @@
+{
+  "operations": [
+    {
+      "method": "GET",
+      "path": "/api/batches",
+      "reason": "bundled UI only: batch preparation page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/batches",
+      "reason": "bundled UI only: batch preparation page"
+    },
+    {
+      "method": "GET",
+      "path": "/api/batches/workflows",
+      "reason": "bundled UI only: batch preparation page"
+    },
+    {
+      "method": "GET",
+      "path": "/api/batches/{batch_id}",
+      "reason": "bundled UI only: batch preparation page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/import",
+      "reason": "bundled UI only: bundled library page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/import-photos",
+      "reason": "bundled UI only: edit tools not yet promoted"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/cast",
+      "reason": "bundled UI only: Slate casting dialog"
+    },
+    {
+      "method": "GET",
+      "path": "/api/people/{person_id}/download",
+      "reason": "bundled UI only: package download link"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/edits",
+      "reason": "bundled UI only: edit tools not yet promoted"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/edits/generate-sheet",
+      "reason": "bundled UI only: edit tools not yet promoted"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/edits/reference",
+      "reason": "bundled UI only: edit tools not yet promoted"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/edits/upscale",
+      "reason": "bundled UI only: edit tools not yet promoted"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/people/{person_id}/edits/{job_id}",
+      "reason": "bundled UI only: edit tools not yet promoted"
+    },
+    {
+      "method": "GET",
+      "path": "/api/people/{person_id}/edits/{job_id}",
+      "reason": "bundled UI only: edit tools not yet promoted"
+    },
+    {
+      "method": "GET",
+      "path": "/api/people/{person_id}/edits/{job_id}/download",
+      "reason": "bundled UI only: package download link"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/people/{person_id}/edits/{job_id}/profile",
+      "reason": "bundled UI only: edit tools not yet promoted"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/edits/{job_id}/save",
+      "reason": "bundled UI only: edit tools not yet promoted"
+    },
+    {
+      "method": "GET",
+      "path": "/api/people/{person_id}/lora",
+      "reason": "bundled UI only: LoRA training panel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/lora",
+      "reason": "bundled UI only: LoRA training panel"
+    },
+    {
+      "method": "GET",
+      "path": "/api/people/{person_id}/lora/{job_id}",
+      "reason": "bundled UI only: LoRA training panel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/lora/{job_id}/collect",
+      "reason": "bundled UI only: LoRA training panel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/lora/{job_id}/discard",
+      "reason": "bundled UI only: LoRA training panel"
+    },
+    {
+      "method": "GET",
+      "path": "/api/people/{person_id}/lora/{job_id}/download",
+      "reason": "bundled UI only: LoRA training panel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/lora/{job_id}/retry",
+      "reason": "bundled UI only: LoRA training panel"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/reference-sets",
+      "reason": "bundled UI only: reference-set editor"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/reference-sets/{set_id}/cast",
+      "reason": "bundled UI only: Slate casting dialog"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/video-frames",
+      "reason": "bundled UI only: bundled video-frame dialog; the creation variant is published"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/people/{person_id}/video-frames/{clip_id}",
+      "reason": "bundled UI only: bundled video-frame dialog; the creation variant is published"
+    },
+    {
+      "method": "GET",
+      "path": "/api/people/{person_id}/video-frames/{clip_id}/preview",
+      "reason": "bundled UI only: bundled video-frame dialog; the creation variant is published"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/video-frames/{clip_id}/save",
+      "reason": "bundled UI only: bundled video-frame dialog; the creation variant is published"
+    },
+    {
+      "method": "GET",
+      "path": "/api/people/{person_id}/vision",
+      "reason": "bundled UI only: Vision settings and queue"
+    },
+    {
+      "method": "POST",
+      "path": "/api/people/{person_id}/vision",
+      "reason": "bundled UI only: Vision settings and queue"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/vision",
+      "reason": "bundled UI only: operator settings page"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/settings/vision",
+      "reason": "bundled UI only: operator settings page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/vision/backfill",
+      "reason": "bundled UI only: operator settings page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/vision/retry",
+      "reason": "bundled UI only: operator settings page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/vision/test",
+      "reason": "bundled UI only: operator settings page"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/workflows",
+      "reason": "bundled UI only: operator settings page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/workflows",
+      "reason": "bundled UI only: operator settings page"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/settings/workflows/endpoint",
+      "reason": "bundled UI only: operator settings page"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/settings/workflows/{revision}",
+      "reason": "bundled UI only: operator settings page"
+    },
+    {
+      "method": "GET",
+      "path": "/api/shows",
+      "reason": "bundled UI only: episode planner page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/shows",
+      "reason": "bundled UI only: episode planner page"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/shows/{show_id}",
+      "reason": "bundled UI only: episode planner page"
+    },
+    {
+      "method": "GET",
+      "path": "/api/shows/{show_id}/episodes/{film_id}/preview",
+      "reason": "bundled UI only: episode planner page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/shows/{show_id}/episodes/{film_id}/send",
+      "reason": "bundled UI only: episode planner page"
+    },
+    {
+      "method": "GET",
+      "path": "/api/studio/config",
+      "reason": "bundled UI only: Imagination Studio connection page"
+    },
+    {
+      "method": "GET",
+      "path": "/api/studio/films",
+      "reason": "bundled UI only: Imagination Studio connection page"
+    },
+    {
+      "method": "POST",
+      "path": "/api/studio/test",
+      "reason": "bundled UI only: Imagination Studio connection page"
+    }
+  ]
+}
