@@ -3,8 +3,8 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "Portrait Studio client API",
-    "version": "1.0.0",
-    "description": "Client-agnostic contract for listing and creating characters, reading stills, and choosing one frame from a short clip. Existing routes keep these shapes. State-changing routes require the x-marker header. x-limits are exact: request bodies and clips are at most 67108864 bytes, clips at most 120000 ms and 4096x2160, at most 32 stills, names at most 200 characters after trimming, descriptions at most 4000 characters. Stills are PNG, JPEG, or WebP by filename suffix. Video import needs ffmpeg and ffprobe on the server; the clip upload and frame preview return 503 otherwise. A request whose Host is not loopback or the server's configured bind address is rejected before these routes run."
+    "version": "1.1.0",
+    "description": "Client-agnostic contract for listing and creating characters, reading stills, and choosing one frame from a short clip. Existing routes keep these shapes. State-changing routes require the x-marker header. x-limits are exact: request bodies and clips are at most 67108864 bytes, clips at most 120000 ms and 4096x2160, at most 32 stills, names at most 200 characters after trimming, descriptions at most 4000 characters. Stills are PNG, JPEG, or WebP by filename suffix. Video import needs ffmpeg and ffprobe on the server; the clip upload and frame preview return 503 otherwise. A request whose Host is not loopback or the server's configured bind address is rejected before these routes run. Version 1.1.0 adds saved-look previews and thumbnails, reference-set views, and writes for the default photo, description, and profile."
   },
   "x-limits": {
     "clip_bytes": 67108864,
@@ -472,6 +472,395 @@
           }
         }
       }
+    },
+    "/api/people/{person_id}/edits": {
+      "get": {
+        "operationId": "listEdits",
+        "summary": "List edit jobs and whether rendering is configured",
+        "description": "Does not require the marker. enabled is false when no Imagination Studio URL is configured; jobs is still the local list. A saved look has saved true and a name. Other job fields are returned as stored.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"}
+        ],
+        "responses": {
+          "200": {
+            "description": "Render availability and the character's edit jobs, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/EditsList"}
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/edits/{job_id}/preview": {
+      "get": {
+        "operationId": "getEditPreview",
+        "summary": "Read a finished edit image",
+        "description": "Does not require the marker. Content type follows the saved file suffix: PNG, JPEG, or WebP.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/JobId"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The finished edit image.",
+            "content": {
+              "image/png": {"schema": {"$ref": "#/components/schemas/ImageBytes"}},
+              "image/jpeg": {"schema": {"$ref": "#/components/schemas/ImageBytes"}},
+              "image/webp": {"schema": {"$ref": "#/components/schemas/ImageBytes"}}
+            }
+          },
+          "404": {
+            "description": "Unknown character, or no edit with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "409": {
+            "description": "The edit is not finished, or it completed as a reference sheet rather than a look.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "422": {
+            "description": "job_id is not a UUID. detail is an array of validation errors, not a string.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ValidationError"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/edits/{job_id}/thumbnail": {
+      "get": {
+        "operationId": "getEditThumbnail",
+        "summary": "Read a WebP thumbnail of a saved look",
+        "description": "Does not require the marker. Only a finished edit that was saved as a look has a thumbnail. The thumbnail is at most 360 by 450.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/JobId"}
+        ],
+        "responses": {
+          "200": {
+            "description": "WebP thumbnail bytes.",
+            "headers": {
+              "ETag": {
+                "description": "Quoted validator from the look file's mtime and size.",
+                "schema": {"type": "string"}
+              }
+            },
+            "content": {
+              "image/webp": {"schema": {"$ref": "#/components/schemas/ImageBytes"}}
+            }
+          },
+          "404": {
+            "description": "Unknown character, unknown edit, the edit is not a saved look, or the look file is gone.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "409": {
+            "description": "The edit is not finished, or it completed as a reference sheet rather than a look.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "422": {
+            "description": "job_id is not a UUID (detail is an array), or the saved look could not be decoded into a thumbnail (detail is a string).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {"$ref": "#/components/schemas/ErrorBody"},
+                    {"$ref": "#/components/schemas/ValidationError"}
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/reference-sets": {
+      "get": {
+        "operationId": "listReferenceSets",
+        "summary": "List character-sheet reference sets",
+        "description": "Does not require the marker. An empty array means the character has no reference sets; that is not an error.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"}
+        ],
+        "responses": {
+          "200": {
+            "description": "Reference sets, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {"$ref": "#/components/schemas/ReferenceSet"}
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/reference-sets/{set_id}/{view}": {
+      "get": {
+        "operationId": "getReferenceSetView",
+        "summary": "Read one reference-set image",
+        "description": "Does not require the marker. source is the uploaded sheet and keeps its PNG, JPEG, or WebP type. close-up, front, side, and back are PNG crops.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/SetId"},
+          {"$ref": "#/components/parameters/ReferenceView"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The sheet or one crop.",
+            "content": {
+              "image/png": {"schema": {"$ref": "#/components/schemas/ImageBytes"}},
+              "image/jpeg": {"schema": {"$ref": "#/components/schemas/ImageBytes"}},
+              "image/webp": {"schema": {"$ref": "#/components/schemas/ImageBytes"}}
+            }
+          },
+          "404": {
+            "description": "Unknown character, or no reference set with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "422": {
+            "description": "set_id is not a UUID, or view is not source, close-up, front, side, or back. detail is an array of validation errors, not a string.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ValidationError"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/default-photo": {
+      "put": {
+        "operationId": "setDefaultPhoto",
+        "summary": "Choose the character's default photo",
+        "description": "Requires the marker header. photo is a still path such as stills/01.png, or look: followed by a saved-look id.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/Marker"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/DefaultPhotoBody"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored default photo.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/DefaultPhoto"}
+              }
+            }
+          },
+          "400": {
+            "description": "photo is not an original still or a saved look for this character.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "403": {
+            "description": "Marker header missing or not person-package.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "422": {
+            "description": "photo is missing, empty, or longer than 256 characters. detail is an array of validation errors, not a string.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ValidationError"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/description": {
+      "put": {
+        "operationId": "setDescription",
+        "summary": "Replace the character description",
+        "description": "Requires the marker header. The stored value is the body with surrounding whitespace removed. Read it back from the character.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/Marker"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/DescriptionBody"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored description.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Description"}
+              }
+            }
+          },
+          "403": {
+            "description": "Marker header missing or not person-package.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "422": {
+            "description": "description is missing or longer than 4000 characters. detail is an array of validation errors, not a string.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ValidationError"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/people/{person_id}/profile": {
+      "get": {
+        "operationId": "getProfile",
+        "summary": "Read the original profile",
+        "description": "Does not require the marker. A character with no stored profile returns the seven defaults.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The seven profile fields.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Profile"}
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setProfile",
+        "summary": "Update a subset of the original profile",
+        "description": "Requires the marker header. Send only the fields that change. Unknown values and any field outside the seven are rejected. The response is the full profile after the change.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PersonId"},
+          {"$ref": "#/components/parameters/Marker"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/ProfileUpdate"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The full profile after the update.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Profile"}
+              }
+            }
+          },
+          "403": {
+            "description": "Marker header missing or not person-package.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "404": {
+            "description": "No readable character with that id.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ErrorBody"}
+              }
+            }
+          },
+          "422": {
+            "description": "A value is not one of that field's options, or the body contains a field other than the seven. detail is an array of validation errors, not a string.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ValidationError"}
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -502,6 +891,27 @@
         "required": true,
         "description": "Session id returned by the clip upload: 32 lowercase hex digits, without hyphens.",
         "schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}
+      },
+      "JobId": {
+        "name": "job_id",
+        "in": "path",
+        "required": true,
+        "description": "Edit id. A UUID; hyphenated and 32-hex forms both match. Listed ids are 32 lowercase hex digits.",
+        "schema": {"type": "string", "format": "uuid"}
+      },
+      "SetId": {
+        "name": "set_id",
+        "in": "path",
+        "required": true,
+        "description": "Reference-set id. A UUID; hyphenated and 32-hex forms both match. Listed ids are 32 lowercase hex digits.",
+        "schema": {"type": "string", "format": "uuid"}
+      },
+      "ReferenceView": {
+        "name": "view",
+        "in": "path",
+        "required": true,
+        "description": "source is the uploaded sheet. The other four names are PNG crops.",
+        "schema": {"type": "string", "enum": ["source", "close-up", "front", "side", "back"]}
       }
     },
     "schemas": {
@@ -767,6 +1177,165 @@
               "type": "string",
               "contentEncoding": "binary"
             }
+          }
+        }
+      },
+      "EditJob": {
+        "type": "object",
+        "description": "One stored edit. Fields besides id, saved, and name are returned as stored and may be omitted.",
+        "required": ["id", "saved"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "uuid4 hex, without hyphens."
+          },
+          "saved": {"type": "boolean"},
+          "name": {"type": "string", "minLength": 1}
+        },
+        "if": {
+          "properties": {"saved": {"const": true}},
+          "required": ["saved"]
+        },
+        "then": {"required": ["name"]}
+      },
+      "EditsList": {
+        "type": "object",
+        "required": ["enabled", "model", "workflows", "workflow_inputs", "sheet_workflows", "upscale_workflows", "jobs"],
+        "properties": {
+          "enabled": {"type": "boolean"},
+          "model": {"type": "string", "minLength": 1},
+          "workflows": {
+            "type": "object",
+            "additionalProperties": {"type": "string"}
+          },
+          "workflow_inputs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["reference", "modifier", "seed", "kind"],
+              "properties": {
+                "reference": {"type": "boolean"},
+                "modifier": {"type": "boolean"},
+                "seed": {"type": "boolean"},
+                "kind": {"type": "string"}
+              }
+            }
+          },
+          "sheet_workflows": {
+            "type": "object",
+            "additionalProperties": {"type": "string"}
+          },
+          "upscale_workflows": {
+            "type": "object",
+            "additionalProperties": {"type": "string"}
+          },
+          "jobs": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/EditJob"}
+          }
+        }
+      },
+      "ReferenceViewCrop": {
+        "type": "object",
+        "required": ["key", "width", "height"],
+        "properties": {
+          "key": {"type": "string", "enum": ["close-up", "front", "side", "back"]},
+          "width": {"type": "integer", "minimum": 1},
+          "height": {"type": "integer", "minimum": 1}
+        }
+      },
+      "ReferenceSet": {
+        "type": "object",
+        "required": ["id", "name", "created", "source_file", "cuts", "face_bottom", "views"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "uuid4 hex, without hyphens."
+          },
+          "name": {"type": "string", "minLength": 1},
+          "created": {"type": "string", "format": "date-time"},
+          "source_file": {"type": "string", "enum": ["source.png", "source.jpg", "source.webp"]},
+          "cuts": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {"type": "integer"}
+          },
+          "face_bottom": {"type": "integer"},
+          "views": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {"$ref": "#/components/schemas/ReferenceViewCrop"}
+          }
+        }
+      },
+      "Profile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["safety", "gender", "build", "height", "skin_tone", "eye_color", "hair_color"],
+        "properties": {
+          "safety": {"type": "string", "enum": ["unclassified", "sfw", "nsfw"]},
+          "gender": {"type": "string", "enum": ["unknown", "female", "male", "nonbinary", "other"]},
+          "build": {"type": "string", "enum": ["unknown", "slim", "average", "athletic", "muscular", "curvy", "stocky", "plus-size", "other"]},
+          "height": {"type": "string", "enum": ["unknown", "short", "medium", "tall"]},
+          "skin_tone": {"type": "string", "enum": ["unknown", "light", "fair", "medium", "olive", "tan", "brown", "deep", "other"]},
+          "eye_color": {"type": "string", "enum": ["unknown", "brown", "blue", "green", "hazel", "gray", "other"]},
+          "hair_color": {"type": "string", "enum": ["unknown", "black", "brown", "blonde", "auburn", "red", "gray", "white", "blue", "purple", "pink", "bald", "other"]}
+        }
+      },
+      "ProfileUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Any subset of the seven profile fields. An empty object changes nothing.",
+        "properties": {
+          "safety": {"type": "string", "enum": ["unclassified", "sfw", "nsfw"]},
+          "gender": {"type": "string", "enum": ["unknown", "female", "male", "nonbinary", "other"]},
+          "build": {"type": "string", "enum": ["unknown", "slim", "average", "athletic", "muscular", "curvy", "stocky", "plus-size", "other"]},
+          "height": {"type": "string", "enum": ["unknown", "short", "medium", "tall"]},
+          "skin_tone": {"type": "string", "enum": ["unknown", "light", "fair", "medium", "olive", "tan", "brown", "deep", "other"]},
+          "eye_color": {"type": "string", "enum": ["unknown", "brown", "blue", "green", "hazel", "gray", "other"]},
+          "hair_color": {"type": "string", "enum": ["unknown", "black", "brown", "blonde", "auburn", "red", "gray", "white", "blue", "purple", "pink", "bald", "other"]}
+        }
+      },
+      "DefaultPhotoBody": {
+        "type": "object",
+        "required": ["photo"],
+        "properties": {
+          "photo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "A still path such as stills/01.png, or look: followed by a saved-look id."
+          }
+        }
+      },
+      "DefaultPhoto": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["default_photo"],
+        "properties": {
+          "default_photo": {"type": "string", "minLength": 1, "maxLength": 256}
+        }
+      },
+      "DescriptionBody": {
+        "type": "object",
+        "required": ["description"],
+        "properties": {
+          "description": {"type": "string", "maxLength": 4000}
+        }
+      },
+      "Description": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["description"],
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "Stored after stripping surrounding whitespace. May be empty."
           }
         }
       }

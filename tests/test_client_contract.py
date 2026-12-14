@@ -7,14 +7,15 @@ import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 from jsonschema import Draft202012Validator, FormatChecker
 from PIL import Image
 
-from character_profiles import OPTIONS
+from character_profiles import OPTIONS, edit_root
 from portrait_studio import StudioConnection, create_app
 from tests.support import MARKER as REQUEST_HEADERS
-from tests.support import app_client, temp_dir
+from tests.support import StudioHarness, app_client, temp_dir
 from video_frames import MAX_CLIP, MAX_DURATION_MS
 from web_library import MAX_BODY, MAX_DESCRIPTION, MAX_NAME, MAX_STILLS
 
@@ -40,6 +41,15 @@ OPERATIONS = {
     ('/api/video-frames', 'post'),
     ('/api/video-frames/{clip_id}/preview', 'get'),
     ('/api/video-frames/{clip_id}', 'delete'),
+    ('/api/people/{person_id}/edits', 'get'),
+    ('/api/people/{person_id}/edits/{job_id}/preview', 'get'),
+    ('/api/people/{person_id}/edits/{job_id}/thumbnail', 'get'),
+    ('/api/people/{person_id}/reference-sets', 'get'),
+    ('/api/people/{person_id}/reference-sets/{set_id}/{view}', 'get'),
+    ('/api/people/{person_id}/default-photo', 'put'),
+    ('/api/people/{person_id}/description', 'put'),
+    ('/api/people/{person_id}/profile', 'get'),
+    ('/api/people/{person_id}/profile', 'put'),
 }
 
 
@@ -131,7 +141,7 @@ class ClientContractTests(unittest.TestCase):
 
     def test_contract_declares_version_limits_and_marker(self):
         document = self.contract()
-        self.assertEqual(document['info']['version'], '1.0.0')
+        self.assertEqual(document['info']['version'], '1.1.0')
         self.assertEqual(document['x-limits'], APP_LIMITS)
         self.assertEqual(document['x-marker'], MARKER)
 
@@ -341,3 +351,187 @@ def tiny_png():
 def create_fields(document):
     schema = resolved_schema(document, document['components']['schemas']['CreatePersonRequest'])
     return schema['properties']
+
+
+class CharacterPageContractTests(StudioHarness, unittest.TestCase):
+    def contract(self):
+        return json.loads(CONTRACT_PATH.read_text(encoding='utf-8'))
+
+    def test_character_page_reads(self):
+        document = self.contract()
+        person_id = self.person['id']
+        base = f'/api/people/{person_id}'
+        person = self.client.get(base)
+        self.assertEqual(person.status_code, 200, person.text)
+        validate_response(person, document, '/api/people/{person_id}', 'get')
+
+        edits_path = '/api/people/{person_id}/edits'
+        quiet = app_client(self, StudioConnection(), self.library).get(base + '/edits')
+        self.assertEqual(quiet.status_code, 200, quiet.text)
+        self.assertIs(quiet.json()['enabled'], False)
+        self.assertEqual(quiet.json()['jobs'], [])
+        validate_response(quiet, document, edits_path, 'get')
+        edits = self.client.get(base + '/edits')
+        self.assertEqual(edits.status_code, 200, edits.text)
+        self.assertIs(edits.json()['enabled'], True)
+        self.assertIsInstance(edits.json()['jobs'], list)
+        validate_response(edits, document, edits_path, 'get')
+        sets_path = '/api/people/{person_id}/reference-sets'
+        sets = self.client.get(base + '/reference-sets')
+        self.assertEqual(sets.status_code, 200, sets.text)
+        self.assertEqual(sets.json(), [])
+        validate_response(sets, document, sets_path, 'get')
+        missing = self.client.get('/api/people/missing/edits')
+        self.assertEqual(missing.status_code, 404, missing.text)
+        validate_response(missing, document, edits_path, 'get')
+
+        job_id, _ = self.submit()
+        preview_path = '/api/people/{person_id}/edits/{job_id}/preview'
+        thumb_path = '/api/people/{person_id}/edits/{job_id}/thumbnail'
+        not_ready = self.client.get(f'{self.route}/{job_id}/preview')
+        self.assertEqual(not_ready.status_code, 409, not_ready.text)
+        validate_response(not_ready, document, preview_path, 'get')
+        bad_job = self.client.get(f'{self.route}/not-a-uuid/preview')
+        self.assertEqual(bad_job.status_code, 422, bad_job.text)
+        validate_response(bad_job, document, preview_path, 'get')
+        self.state = 'done'
+        finished = self.client.get(f'{self.route}/{job_id}')
+        self.assertEqual(finished.json()['status'], 'done', finished.text)
+        preview = self.client.get(f'{self.route}/{job_id}/preview')
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.headers['content-type'].split(';', 1)[0], 'image/png')
+        validate_response(preview, document, preview_path, 'get')
+        unsaved = self.client.get(f'{self.route}/{job_id}/thumbnail')
+        self.assertEqual(unsaved.status_code, 404, unsaved.text)
+        validate_response(unsaved, document, thumb_path, 'get')
+        saved = self.client.post(f'{self.route}/{job_id}/save', headers=REQUEST_HEADERS, json={'name': 'Auburn'})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        listed = self.client.get(base + '/edits')
+        validate_response(listed, document, edits_path, 'get')
+        match = next(job for job in listed.json()['jobs'] if job['id'] == job_id)
+        self.assertTrue(match['saved'])
+        self.assertEqual(match['name'], 'Auburn')
+        chosen = self.client.put(base + '/default-photo', headers=REQUEST_HEADERS, json={'photo': f'look:{job_id}'})
+        self.assertEqual(chosen.status_code, 200, chosen.text)
+        self.assertEqual(chosen.json()['default_photo'], f'look:{job_id}')
+        validate_response(chosen, document, '/api/people/{person_id}/default-photo', 'put')
+        # The stock studio fixture appends bytes that are not a decodable image.
+        images = [path for path in (edit_root(self.library) / person_id / job_id).iterdir()
+                  if path.suffix.lower() in {'.png', '.jpg', '.jpeg', '.webp'}]
+        self.assertEqual(len(images), 1)
+        images[0].write_bytes(tiny_png())
+        thumbnail = self.client.get(f'{self.route}/{job_id}/thumbnail')
+        self.assertEqual(thumbnail.status_code, 200, thumbnail.text)
+        self.assertEqual(thumbnail.headers['content-type'].split(';', 1)[0], 'image/webp')
+        validate_response(thumbnail, document, thumb_path, 'get')
+
+        sheet = io.BytesIO()
+        Image.new('RGB', (400, 200), 'red').save(sheet, 'PNG')
+        created = self.client.post(base + '/reference-sets', headers=REQUEST_HEADERS, data={
+            'name': 'Phone sheet', 'cuts': '[250,500,750]', 'face_bottom': '900',
+        }, files={'file': ('sheet.png', sheet.getvalue(), 'image/png')})
+        self.assertEqual(created.status_code, 201, created.text)
+        listed_sets = self.client.get(base + '/reference-sets')
+        self.assertEqual(listed_sets.status_code, 200, listed_sets.text)
+        validate_response(listed_sets, document, sets_path, 'get')
+        self.assertEqual([item['id'] for item in listed_sets.json()], [created.json()['id']])
+        view_path = '/api/people/{person_id}/reference-sets/{set_id}/{view}'
+        for view in ('source', 'close-up', 'front', 'side', 'back'):
+            with self.subTest(view=view):
+                body = self.client.get(f"{base}/reference-sets/{created.json()['id']}/{view}")
+                self.assertEqual(body.status_code, 200, body.text)
+                self.assertEqual(body.headers['content-type'].split(';', 1)[0], 'image/png')
+                validate_response(body, document, view_path, 'get')
+        jpeg = io.BytesIO()
+        Image.new('RGB', (400, 160), 'blue').save(jpeg, 'JPEG')
+        jpeg_set = self.client.post(base + '/reference-sets', headers=REQUEST_HEADERS, data={
+            'name': 'Jpeg sheet', 'cuts': '[250,500,750]', 'face_bottom': '1000',
+        }, files={'file': ('sheet.jpg', jpeg.getvalue(), 'image/jpeg')})
+        self.assertEqual(jpeg_set.status_code, 201, jpeg_set.text)
+        source = self.client.get(f"{base}/reference-sets/{jpeg_set.json()['id']}/source")
+        self.assertEqual(source.headers['content-type'].split(';', 1)[0], 'image/jpeg')
+        validate_response(source, document, view_path, 'get')
+        crop = self.client.get(f"{base}/reference-sets/{jpeg_set.json()['id']}/front")
+        self.assertEqual(crop.headers['content-type'].split(';', 1)[0], 'image/png')
+        validate_response(crop, document, view_path, 'get')
+        missing_set = self.client.get(f'{base}/reference-sets/{uuid4().hex}/front')
+        self.assertEqual(missing_set.status_code, 404, missing_set.text)
+        validate_response(missing_set, document, view_path, 'get')
+        bad_view = self.client.get(f"{base}/reference-sets/{created.json()['id']}/bad")
+        self.assertEqual(bad_view.status_code, 422, bad_view.text)
+        validate_response(bad_view, document, view_path, 'get')
+
+    def test_default_photo_round_trip(self):
+        document = self.contract()
+        base = f"/api/people/{self.person['id']}"
+        path = '/api/people/{person_id}/default-photo'
+        denied = self.client.put(base + '/default-photo', json={'photo': 'stills/01.png'})
+        self.assertEqual(denied.status_code, 403, denied.text)
+        validate_response(denied, document, path, 'put')
+        unknown = self.client.put(base + '/default-photo', headers=REQUEST_HEADERS, json={'photo': 'stills/missing.png'})
+        self.assertEqual(unknown.status_code, 400, unknown.text)
+        validate_response(unknown, document, path, 'put')
+        empty = self.client.put(base + '/default-photo', headers=REQUEST_HEADERS, json={'photo': ''})
+        self.assertEqual(empty.status_code, 422, empty.text)
+        validate_response(empty, document, path, 'put')
+        chosen = self.client.put(base + '/default-photo', headers=REQUEST_HEADERS, json={'photo': 'stills/01.png'})
+        self.assertEqual(chosen.status_code, 200, chosen.text)
+        self.assertEqual(chosen.json(), {'default_photo': 'stills/01.png'})
+        validate_response(chosen, document, path, 'put')
+        person = self.client.get(base)
+        self.assertEqual(person.json()['default_photo'], 'stills/01.png')
+        validate_response(person, document, '/api/people/{person_id}', 'get')
+        missing = self.client.put('/api/people/missing/default-photo', headers=REQUEST_HEADERS, json={'photo': 'stills/01.png'})
+        self.assertEqual(missing.status_code, 404, missing.text)
+        validate_response(missing, document, path, 'put')
+
+    def test_description_round_trip(self):
+        document = self.contract()
+        base = f"/api/people/{self.person['id']}"
+        path = '/api/people/{person_id}/description'
+        denied = self.client.put(base + '/description', json={'description': 'x'})
+        self.assertEqual(denied.status_code, 403, denied.text)
+        validate_response(denied, document, path, 'put')
+        trimmed = self.client.put(base + '/description', headers=REQUEST_HEADERS, json={'description': '  A note  '})
+        self.assertEqual(trimmed.status_code, 200, trimmed.text)
+        self.assertEqual(trimmed.json(), {'description': 'A note'})
+        validate_response(trimmed, document, path, 'put')
+        blank = self.client.put(base + '/description', headers=REQUEST_HEADERS, json={'description': '   '})
+        self.assertEqual(blank.json(), {'description': ''})
+        validate_response(blank, document, path, 'put')
+        person = self.client.get(base)
+        self.assertEqual(person.json()['person']['description'], '')
+        validate_response(person, document, '/api/people/{person_id}', 'get')
+        accepted = self.client.put(base + '/description', headers=REQUEST_HEADERS, json={'description': 'd' * 4000})
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        validate_response(accepted, document, path, 'put')
+        self.assertEqual(self.client.get(base).json()['person']['description'], 'd' * 4000)
+        too_long = self.client.put(base + '/description', headers=REQUEST_HEADERS, json={'description': 'd' * 4001})
+        self.assertEqual(too_long.status_code, 422, too_long.text)
+        validate_response(too_long, document, path, 'put')
+
+    def test_profile_round_trip(self):
+        document = self.contract()
+        base = f"/api/people/{self.person['id']}"
+        path = '/api/people/{person_id}/profile'
+        current = self.client.get(base + '/profile')
+        self.assertEqual(current.status_code, 200, current.text)
+        validate_response(current, document, path, 'get')
+        self.assertEqual(current.json()['hair_color'], 'unknown')
+        denied = self.client.put(base + '/profile', json={'hair_color': 'brown'})
+        self.assertEqual(denied.status_code, 403, denied.text)
+        validate_response(denied, document, path, 'put')
+        updated = self.client.put(base + '/profile', headers=REQUEST_HEADERS, json={'hair_color': 'brown'})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()['hair_color'], 'brown')
+        self.assertEqual(updated.json()['gender'], 'unknown')
+        validate_response(updated, document, path, 'put')
+        unknown = self.client.put(base + '/profile', headers=REQUEST_HEADERS, json={'hair_color': 'chartreuse'})
+        self.assertEqual(unknown.status_code, 422, unknown.text)
+        validate_response(unknown, document, path, 'put')
+        extra = self.client.put(base + '/profile', headers=REQUEST_HEADERS, json={'nickname': 'no'})
+        self.assertEqual(extra.status_code, 422, extra.text)
+        validate_response(extra, document, path, 'put')
+        missing = self.client.get('/api/people/missing/profile')
+        self.assertEqual(missing.status_code, 404, missing.text)
+        validate_response(missing, document, path, 'get')
