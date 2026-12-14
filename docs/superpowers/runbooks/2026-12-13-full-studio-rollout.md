@@ -56,7 +56,7 @@ EOF
 
 Add the browser-visible origin to the live `runtime.conf`. This is not a secret. Do not use port 8090 or 8092 here.
 
-`runtime.conf` is tracked in ImageBot's git. This append leaves `/home/browe/generalchannel/imagebot` dirty. That does not block `git merge --ff-only` in step 5. Commit the line, or leave it dirty. Do not discard it.
+`runtime.conf` is tracked in ImageBot's git. This append leaves `/home/browe/generalchannel/imagebot` dirty. Leave that line uncommitted through the merge in step 5. `feat/full-studio` does not touch `runtime.conf`, so a dirty working tree does not block `git merge --ff-only`. Do not commit it before step 5: live `master` is the merge-base, and a commit on `master` before the fast-forward makes `--ff-only` fail. Do not discard the line.
 
 ```bash
 (
@@ -85,12 +85,14 @@ git switch main
 git merge --ff-only feat/remote-session
 ```
 
-ImageBot, in the live tree only. `imagebot-pwa.service` runs `/home/browe/generalchannel/imagebot` on `master`. Leave the worktree `/home/browe/generalchannel/scratch/imagebot/full-studio` on `feat/full-studio`. Do not merge, switch, or edit it. A dirty `runtime.conf` from step 3 does not block `--ff-only`. Commit that line or leave it.
+ImageBot, in the live tree only. `imagebot-pwa.service` runs `/home/browe/generalchannel/imagebot` on `master`. Leave the worktree `/home/browe/generalchannel/scratch/imagebot/full-studio` on `feat/full-studio`. Do not merge, switch, or edit it. A dirty `runtime.conf` from step 3 does not block `--ff-only`. Leave it uncommitted. Do not commit it before this merge.
 
 ```bash
 cd /home/browe/generalchannel/imagebot
 git merge --ff-only feat/full-studio
 ```
+
+If the owner wants the public URL tracked, commit `runtime.conf` only after that merge completes. Do not discard the line.
 
 ## 6. Restart
 
