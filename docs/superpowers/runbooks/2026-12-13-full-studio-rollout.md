@@ -8,26 +8,35 @@ Checked against `config.example.toml` and `load_remote`: `[remote]` keys are `po
 
 Add `PORTRAIT_STUDIO_TICKET_SECRET` to `/home/browe/.hermes/profiles/general/.env`. The file must stay mode `0600`. The value must be at least 32 characters. `openssl rand -hex 32` writes 64 hex characters. Do not print the file or the value.
 
+Rotating `PORTRAIT_STUDIO_TICKET_SECRET` later invalidates every ticket and session. Restart both Portrait Studio and ImageBot after changing it. Restarting only one leaves the other side on the old value.
+
+The check below runs in a subshell. A failed check stops that step. It does not close the interactive shell.
+
 ```bash
+(
+set -e
 cd /home/browe/.hermes/profiles/general
 test "$(stat -c '%a' .env)" = 600
 if grep -q '^PORTRAIT_STUDIO_TICKET_SECRET=' .env; then
   echo 'PORTRAIT_STUDIO_TICKET_SECRET is already set; do not append a second line' >&2
-  exit 1
+  false
 fi
 printf 'PORTRAIT_STUDIO_TICKET_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
 chmod 600 .env
+)
 ```
 
 ## 2. Portrait Studio `[remote]` table
 
-`/home/browe/generalchannel/projects/portrait-studio/config.toml` has no `[remote]` table. Append this block. Do not put the secret in the file.
+`/home/browe/generalchannel/projects/portrait-studio/config.toml` has no `[remote]` table. Append this block. Do not put the secret in the file. A failed check stops the subshell only.
 
 ```bash
+(
+set -e
 cd /home/browe/generalchannel/projects/portrait-studio
 if grep -q '^\[remote\]' config.toml; then
   echo '[remote] is already present; do not add a second table' >&2
-  exit 1
+  false
 fi
 cat >> config.toml << 'EOF'
 
@@ -40,23 +49,29 @@ secret_env_file = "/home/browe/.hermes/profiles/general/.env"
 allow_settings = false
 secure_cookie = false
 EOF
+)
 ```
 
 ## 3. ImageBot public URL
 
 Add the browser-visible origin to the live `runtime.conf`. This is not a secret. Do not use port 8090 or 8092 here.
 
+`runtime.conf` is tracked in ImageBot's git. This append leaves `/home/browe/generalchannel/imagebot` dirty. That does not block `git merge --ff-only` in step 5. Commit the line, or leave it dirty. Do not discard it.
+
 ```bash
+(
+set -e
 if grep -q '^PORTRAIT_STUDIO_PUBLIC_URL=' /home/browe/generalchannel/imagebot/runtime.conf; then
   echo 'PORTRAIT_STUDIO_PUBLIC_URL is already set; do not append a second line' >&2
-  exit 1
+  false
 fi
 printf 'PORTRAIT_STUDIO_PUBLIC_URL=http://therowebots.com:8081\n' >> /home/browe/generalchannel/imagebot/runtime.conf
+)
 ```
 
 ## 4. Router forward
 
-On the router, add a TCP forward: external port 8081 to this host's LAN address `192.168.5.161` (`eno1`) port 8092. Do not change the existing 8080 forward.
+On the router, add a TCP forward: external port 8081 to this host's LAN address `192.168.5.161` (`eno1`) port 8092. That LAN address must be a DHCP reservation or a static address. If DHCP hands out a different address, the forward misses this host. Do not change the existing 8080 forward.
 
 ## 5. Merge locally
 
@@ -70,7 +85,7 @@ git switch main
 git merge --ff-only feat/remote-session
 ```
 
-ImageBot, in the live tree only. `imagebot-pwa.service` runs `/home/browe/generalchannel/imagebot` on `master`. Leave the worktree `/home/browe/generalchannel/scratch/imagebot/full-studio` on `feat/full-studio`. Do not merge, switch, or edit it.
+ImageBot, in the live tree only. `imagebot-pwa.service` runs `/home/browe/generalchannel/imagebot` on `master`. Leave the worktree `/home/browe/generalchannel/scratch/imagebot/full-studio` on `feat/full-studio`. Do not merge, switch, or edit it. A dirty `runtime.conf` from step 3 does not block `--ff-only`. Commit that line or leave it.
 
 ```bash
 cd /home/browe/generalchannel/imagebot
@@ -80,6 +95,14 @@ git merge --ff-only feat/full-studio
 ## 6. Restart
 
 These are user units, not system units. Restart Portrait Studio first, then ImageBot.
+
+A bad `[remote]` table, or a secret shorter than 32 characters, makes `portrait-studio.service` exit and restart-loop. That takes the local port down too, so the native Studio tab stops with it. If the service does not stay up, read the error, then roll back (section 9):
+
+```bash
+journalctl --user -u portrait-studio -n 20 --no-pager
+```
+
+Rotating `PORTRAIT_STUDIO_TICKET_SECRET` needs a restart of both Portrait Studio and ImageBot.
 
 ```bash
 systemctl --user restart portrait-studio.service
@@ -110,7 +133,9 @@ curl -s -o /dev/null -w '%{http_code}' -H 'Host: therowebots.com:8081' http://12
 
 ## 8. Phone checks
 
-On the phone, open `http://therowebots.com:8080`. Do not open the PWA by the LAN address or the tailnet name. A different host name is a different site, and the session cookie will not stay signed in. The native Studio tab still works from any address.
+On the phone, tap **Update ready**, or close the PWA and open it again, so the new shell loads. Until that happens the Studio tab has no **Full Studio** button.
+
+Then open `http://therowebots.com:8080`. Do not open the PWA by the LAN address or the tailnet name. A different host name is a different site, and the session cookie will not stay signed in. The native Studio tab still works from any address.
 
 Log in. On the Studio tab, open **Full Studio** (next to **New character**). Then:
 
@@ -154,4 +179,4 @@ systemctl --user restart imagebot-pwa.service
 
 The connection is cleartext HTTP. Nothing on 8081 or 8092 is TLS. An observer on the path (the router, the network between the phone and this host) can read the ticket, the `ps_session` cookie, and the pages and photos in the frame, and can reuse a captured cookie as that session until it expires (8 hours). The signing secret does not cross that path. It stays in the env file on this host.
 
-`allow_settings = false` blocks the remote port: 403 for `/studio`, `/workflows`, and `/vision`; 403 for `/api/settings/` except `POST /api/settings/vision/backfill`; 403 for `GET /api/studio/config` and `POST /api/studio/test`. Those pages stay available on the desktop at `http://127.0.0.1:8091` only. The local port is never blocked.
+`allow_settings = false` blocks the remote port: 403 for `/studio`, `/workflows`, and `/vision`; 403 for `/api/settings/` except `POST /api/settings/vision/backfill`; 403 for every method on `/api/studio/config` and `/api/studio/test`. Those pages stay available on the desktop at `http://127.0.0.1:8091` only. The local port is never blocked.

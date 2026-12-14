@@ -109,7 +109,7 @@ Portrait Studio can listen on a second socket, the remote port, so another origi
 
 The remote port is cleartext HTTP unless the owner adds TLS. Tickets and the session cookie cross the network unencrypted until that happens. Do not put the signing secret in `config.toml`, the docs, or the app. The process reads it from the environment variable `PORTRAIT_STUDIO_TICKET_SECRET` in the file named by `[remote] secret_env_file`.
 
-With `[remote] allow_settings = false` (the default), the remote port answers 403 for the settings pages (`/studio`, `/workflows`, `/vision`), for `/api/settings/` except `POST /api/settings/vision/backfill`, and for `GET /api/studio/config` and `POST /api/studio/test`. The local port is never blocked. `allow_settings = true` removes the block. See `config.example.toml` for the `[remote]` keys.
+With `[remote] allow_settings = false` (the default), the remote port answers 403 for the settings pages (`/studio`, `/workflows`, `/vision`), for `/api/settings/` except `POST /api/settings/vision/backfill`, and for every method on `/api/studio/config` and `/api/studio/test`. The local port is never blocked. `allow_settings = true` removes the block. See `config.example.toml` for the `[remote]` keys.
 
 ## Client API contract
 

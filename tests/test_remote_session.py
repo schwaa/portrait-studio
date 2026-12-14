@@ -186,6 +186,47 @@ class RemoteSessionTests(unittest.TestCase):
         self.assertEqual(second.status_code, 401)
         self.assertEqual(second.json(), {'status': 'unauthorized'})
 
+    def test_replayed_ticket_navigation_is_expired_page(self):
+        """A browser navigation replaying a ticket gets the framable expired page, not JSON."""
+        minted = ticket()
+        with self.remote() as client:
+            first = client.get('/session', params={'ticket': minted, 'next': '/'}, follow_redirects=False)
+            self.assertEqual(first.status_code, 303)
+            page = client.get(
+                '/session', params={'ticket': minted}, headers=NAV, follow_redirects=False,
+            )
+        self.assertEqual(page.status_code, 401)
+        self.assertIn('text/html', page.headers['content-type'])
+        self.assertIn(EXPIRED, page.text)
+        self.assertEqual(page.headers['referrer-policy'], 'no-referrer')
+        self.assertIn('frame-ancestors http://therowebots.com:8080', page.headers['content-security-policy'])
+        self.assertNotIn('application/json', page.headers['content-type'])
+
+    def test_replayed_ticket_fetch_stays_json(self):
+        """A plain fetch replaying a ticket stays JSON and keeps 401."""
+        minted = ticket()
+        with self.remote() as client:
+            first = client.get('/session', params={'ticket': minted}, follow_redirects=False)
+            self.assertEqual(first.status_code, 303)
+            fetch = client.get('/session', params={'ticket': minted}, follow_redirects=False)
+        self.assertEqual(fetch.status_code, 401)
+        self.assertEqual(fetch.json(), {'status': 'unauthorized'})
+        self.assertIn('application/json', fetch.headers['content-type'])
+        self.assertEqual(fetch.headers['referrer-policy'], 'no-referrer')
+
+    def test_rate_limited_navigation_keeps_429_and_page(self):
+        """A rate-limited browser navigation keeps 429 and the expired page."""
+        with self.remote(client=('203.0.113.50', 9)) as client:
+            for _ in range(10):
+                response = client.get('/session', params={'ticket': 'nope'}, follow_redirects=False)
+                self.assertEqual(response.status_code, 401)
+                self.assertEqual(response.json(), {'status': 'unauthorized'})
+            blocked = client.get('/session', params={'ticket': 'nope'}, headers=NAV, follow_redirects=False)
+        self.assertEqual(blocked.status_code, 429)
+        self.assertIn('text/html', blocked.headers['content-type'])
+        self.assertIn(EXPIRED, blocked.text)
+        self.assertEqual(blocked.headers['referrer-policy'], 'no-referrer')
+
     def test_same_ticket_exchanged_twice_at_once(self):
         minted = ticket(nonce='aabbccddeeff00112233445566778899')
         scope = http_scope('/session', query=f'ticket={minted}&next=/'.encode())

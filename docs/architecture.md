@@ -44,7 +44,7 @@ The remote port is cleartext HTTP unless the owner adds TLS in front of it. The 
 
 ## Configuration and access
 
-- Portrait Studio owns its ignored local deployment configuration and runtime preset storage. The example contains no deployment addresses. Imagination Studio and standalone ComfyUI have independent endpoints; **Settings → Workflows** edits only the standalone endpoint and presets. Edits select a stored workflow ID, never a client-supplied endpoint.
+- Portrait Studio owns its ignored local deployment configuration and runtime preset storage. The example's commented `[remote]` table names `therowebots.com` and the `.hermes` env-file path. It does not contain secrets. Imagination Studio and standalone ComfyUI have independent endpoints; **Settings → Workflows** edits only the standalone endpoint and presets. Edits select a stored workflow ID, never a client-supplied endpoint.
 - Keep opt-in keyless HTTP for a trusted private LAN. When Studio requires a key, the backend takes it from `IMAGINATION_STUDIO_ACCESS_KEY` and uses HTTPS or an encrypted tunnel for remote authentication. No Hermes-specific config in the standalone app.
 - The app binds to loopback by default. The explicit private LAN mode has no sign-in or per-user permissions: any device that can reach the app can read and change the library, change provider settings, and run jobs. Do not expose it to the internet, put it behind an unauthenticated public reverse proxy, or use it on an untrusted LAN.
 

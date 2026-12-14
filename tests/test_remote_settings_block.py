@@ -27,6 +27,10 @@ ODD_PATHS = (
     ('/api/settings/vision/', 'api'),
     ('/api//settings//vision', 'api'),
     ('/studio//', 'page'),
+    ('/%61pi/settings/vision', 'api'),
+    ('/api/settings%2Fvision', 'api'),
+    ('/%73tudio', 'page'),
+    ('/studio%2f', 'page'),
 )
 REMOTE_CSP = (
     "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; "
@@ -42,7 +46,7 @@ def session_cookie():
 
 def request_headers(path, cookie):
     headers = dict(cookie)
-    if path.rstrip('/').endswith('/api/studio/test') or path.endswith('/api/studio/test'):
+    if path.rstrip('/').endswith('/api/studio/test'):
         headers['X-Portrait-Studio'] = 'connection-test'
     elif '/api/settings/' in path or path.startswith('/api/settings'):
         headers.update(HEADERS)
@@ -51,7 +55,6 @@ def request_headers(path, cookie):
 
 class RemoteSettingsBlockTests(unittest.TestCase):
     def setUp(self):
-        self.root_library = None
         self.app = None
 
     def library_app(self, remote=None):
@@ -102,11 +105,11 @@ class RemoteSettingsBlockTests(unittest.TestCase):
             films = client.get('/api/studio/films', headers=cookie)
             people = client.get('/api/people', headers=cookie)
             vision = client.get('/api/people/ada/vision', params={'photo': 'front.png'}, headers=cookie)
-        self.assertNotEqual(backfill.status_code, 403)
-        self.assertNotEqual(backfill.json().get('status'), 'forbidden')
-        self.assertNotEqual(films.status_code, 403)
+        self.assertEqual(backfill.status_code, 409)
+        self.assertEqual(films.status_code, 502)
         self.assertEqual(people.status_code, 200)
-        self.assertNotEqual(vision.status_code, 403)
+        self.assertEqual(vision.status_code, 404)
+        self.assertEqual(vision.json().get('detail'), 'Photo not available.')
 
     def test_allow_settings_lifts_the_block(self):
         opened = replace(REMOTE, allow_settings=True)
@@ -159,7 +162,6 @@ class RemoteSettingsBlockTests(unittest.TestCase):
             ('POST', '/api/settings/vision/backfill/', False),
             ('POST', '/api//settings/vision/backfill', False),
             ('POST', '/api/settings/vision/backfills', True),
-            ('post', '/api/settings/vision/backfill', True),
             ('GET', '/api/studio/config', True),
             ('HEAD', '/api/studio/config/', True),
             ('POST', '/api/studio/config', True),

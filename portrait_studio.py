@@ -227,6 +227,16 @@ def _unauthorized(headers):
     return JSONResponse({'status': 'unauthorized'}, status_code=401)
 
 
+def _session_denied(headers, status_code):
+    """Ticket exchange failure: same navigation rule as other 401s, status unchanged."""
+    if _wants_html(headers):
+        response = Response(_EXPIRED_PAGE, status_code=status_code, media_type='text/html; charset=utf-8')
+    else:
+        response = JSONResponse({'status': 'unauthorized'}, status_code=status_code)
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
+
 class _RemoteScopeGuard:
     """Refuse non-HTTP scopes on the remote port unless the session cookie is valid."""
 
@@ -317,18 +327,14 @@ def create_app(
         now = time.time()
         client = request.client.host if request.client is not None else ''
         if limiter.blocked(client, now):
-            response = JSONResponse({'status': 'unauthorized'}, status_code=429)
-            response.headers['Referrer-Policy'] = 'no-referrer'
-            return response
+            return _session_denied(request.headers, 429)
         try:
             nonce, exp = verify_ticket(remote.secret, ticket, now=int(now))
             if not nonces.claim(nonce, exp, int(now)):
                 raise TicketError('rejected')
         except TicketError:
             limiter.record(client, now)
-            response = JSONResponse({'status': 'unauthorized'}, status_code=401)
-            response.headers['Referrer-Policy'] = 'no-referrer'
-            return response
+            return _session_denied(request.headers, 401)
         response = RedirectResponse(safe_next(next), status_code=303)
         response.set_cookie(
             COOKIE_NAME,
