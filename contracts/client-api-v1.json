@@ -3,8 +3,8 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "Portrait Studio client API",
-    "version": "1.2.0",
-    "description": "Client-agnostic contract for listing and creating characters, reading stills, and choosing one frame from a short clip. Existing routes keep these shapes. State-changing routes require the x-marker header, which only guards against requests from other web pages; it is not authentication. x-limits are exact: request bodies and clips are at most 67108864 bytes, clips at most 120000 ms and 4096x2160, at most 32 stills, names at most 200 characters after trimming, descriptions at most 4000 characters. Stills are PNG, JPEG, or WebP by filename suffix. Video import needs ffmpeg and ffprobe on the server; the clip upload and frame preview return 503 otherwise. A request whose Host is not loopback or the server's configured bind address is rejected before these routes run. Version 1.1.0 adds saved-look previews and thumbnails, reference-set views, and writes for the default photo, description, and profile. Version 1.2.0 adds optional bearer authentication: when the server sets PORTRAIT_STUDIO_API_TOKEN, every /api/ request must send Authorization: Bearer <token> and returns 401 otherwise. Validation errors (422) now return a short string detail plus an errors list. It also adds importPhotos and the edit operations submitEdit, getEdit, saveEdit, and deleteEdit."
+    "version": "1.2.1",
+    "description": "Client-agnostic contract for listing and creating characters, reading stills, and choosing one frame from a short clip. Existing routes keep these shapes. State-changing routes require the x-marker header, which only guards against requests from other web pages; it is not authentication. x-limits are exact: request bodies and clips are at most 67108864 bytes, clips at most 120000 ms and 4096x2160, at most 32 stills, names at most 200 characters after trimming, descriptions at most 4000 characters. Stills are PNG, JPEG, or WebP by filename suffix. Video import needs ffmpeg and ffprobe on the server; the clip upload and frame preview return 503 otherwise. A request whose Host is not loopback or the server's configured bind address is rejected before these routes run. Version 1.1.0 adds saved-look previews and thumbnails, reference-set views, and writes for the default photo, description, and profile. Version 1.2.0 adds optional bearer authentication: when the server sets PORTRAIT_STUDIO_API_TOKEN, every /api/ request must send Authorization: Bearer <token> and returns 401 otherwise. Validation errors (422) now return a short string detail plus an errors list. It also adds importPhotos and the edit operations submitEdit, getEdit, saveEdit, and deleteEdit. Version 1.2.1 makes listEdits describe the built-in workflows in workflow_inputs."
   },
   "x-limits": {
     "clip_bytes": 67108864,
@@ -675,7 +675,7 @@
       "get": {
         "operationId": "listEdits",
         "summary": "List edit jobs and whether rendering is configured",
-        "description": "Does not require the marker. enabled is false when no Imagination Studio URL is configured; jobs is still the local list. A saved look has saved true and a name. Other job fields are returned as stored.",
+        "description": "Does not require the marker. enabled is false when no Imagination Studio URL is configured; jobs is still the local list. workflow_inputs describes every workflow in workflows, built-in ones included: reference is true when the workflow needs a second image (use a text workflow, reference false, unless the client supports the unpublished reference route), kind is appearance or outfit. A saved look has saved true and a name. Other job fields are returned as stored.",
         "parameters": [
           {"$ref": "#/components/parameters/PersonId"}
         ],

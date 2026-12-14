@@ -65,6 +65,15 @@ WORKFLOWS = {
 }
 
 
+# What list_edits tells clients about each built-in workflow, so no client needs its own key table.
+# Built-ins always accept a modifier, and the server mints a fresh seed for every job.
+BUILTIN_INPUTS = {
+    'qwen-edit': {'reference': False, 'modifier': True, 'seed': True, 'kind': 'appearance'},
+    'qwen-outfit': {'reference': False, 'modifier': True, 'seed': True, 'kind': 'outfit'},
+    REFERENCE_WORKFLOW: {'reference': True, 'modifier': True, 'seed': True, 'kind': 'outfit'},
+}
+
+
 class EditInput(BaseModel):
     id: UUID
     still: str
@@ -456,7 +465,7 @@ class EditService:
             service.person(person_id)
             entries = sorted((service.root / person_id).glob('*/job.json'), key=lambda path: path.stat().st_mtime_ns, reverse=True)
             workflows = WORKFLOWS.copy() if service.editor.config.url else {}
-            inputs = {}
+            inputs = {key: dict(BUILTIN_INPUTS[key]) for key in workflows}
             special = {kind: {} for kind in SPECIAL_WORKFLOWS}
             if read_endpoint(service.library):
                 for key, preset in service.registered_workflows().items():

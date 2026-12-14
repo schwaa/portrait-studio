@@ -148,7 +148,7 @@ class ClientContractTests(unittest.TestCase):
 
     def test_contract_declares_version_limits_and_marker(self):
         document = self.contract()
-        self.assertEqual(document['info']['version'], '1.2.0')
+        self.assertEqual(document['info']['version'], '1.2.1')
         self.assertEqual(document['x-limits'], APP_LIMITS)
         self.assertEqual(document['x-marker'], MARKER)
 
@@ -639,6 +639,25 @@ class EditFlowContractTests(StudioHarness, unittest.TestCase):
         self.assertEqual(deleted.status_code, 204, deleted.text)
         validate_response(deleted, document, item, 'delete')
         validate_response(self.client.delete(f'{self.route}/{job_id}', headers=REQUEST_HEADERS), document, item, 'delete')
+
+    def test_listing_describes_the_built_in_workflows_so_clients_need_no_key_table(self):
+        listing = self.client.get(self.route).json()
+        validate_response(self.client.get(self.route), self.contract(), '/api/people/{person_id}/edits', 'get')
+        self.assertEqual(set(listing['workflows']), {'qwen-edit', 'qwen-outfit', 'qwen-outfit-reference'})
+        self.assertEqual(set(listing['workflow_inputs']), set(listing['workflows']))
+        self.assertEqual(listing['workflow_inputs']['qwen-edit'],
+                         {'reference': False, 'modifier': True, 'seed': True, 'kind': 'appearance'})
+        self.assertEqual(listing['workflow_inputs']['qwen-outfit'],
+                         {'reference': False, 'modifier': True, 'seed': True, 'kind': 'outfit'})
+        self.assertEqual(listing['workflow_inputs']['qwen-outfit-reference'],
+                         {'reference': True, 'modifier': True, 'seed': True, 'kind': 'outfit'})
+
+    def test_listing_without_a_configured_studio_has_no_built_in_workflows(self):
+        client = app_client(self, StudioConnection(), self.library)
+        listing = client.get(self.route).json()
+        self.assertFalse(listing['enabled'])
+        self.assertEqual(listing['workflows'], {})
+        self.assertEqual(listing['workflow_inputs'], {})
 
     def test_documented_422s_are_what_the_server_returns(self):
         document = self.contract()
