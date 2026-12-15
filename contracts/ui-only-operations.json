@@ -42,11 +42,6 @@
     },
     {
       "method": "POST",
-      "path": "/api/people/{person_id}/edits/reference",
-      "reason": "bundled UI only: edit tools not yet promoted"
-    },
-    {
-      "method": "POST",
       "path": "/api/people/{person_id}/edits/upscale",
       "reason": "bundled UI only: edit tools not yet promoted"
     },

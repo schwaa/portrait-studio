@@ -54,6 +54,7 @@ OPERATIONS = {
     ('/api/people/{person_id}/profile', 'put'),
     ('/api/people/import-photos', 'post'),
     ('/api/people/{person_id}/edits', 'post'),
+    ('/api/people/{person_id}/edits/reference', 'post'),
     ('/api/people/{person_id}/edits/{job_id}', 'get'),
     ('/api/people/{person_id}/edits/{job_id}/save', 'post'),
     ('/api/people/{person_id}/edits/{job_id}', 'delete'),
@@ -148,7 +149,7 @@ class ClientContractTests(unittest.TestCase):
 
     def test_contract_declares_version_limits_and_marker(self):
         document = self.contract()
-        self.assertEqual(document['info']['version'], '1.2.1')
+        self.assertEqual(document['info']['version'], '1.3.0')
         self.assertEqual(document['x-limits'], APP_LIMITS)
         self.assertEqual(document['x-marker'], MARKER)
 
@@ -639,6 +640,34 @@ class EditFlowContractTests(StudioHarness, unittest.TestCase):
         self.assertEqual(deleted.status_code, 204, deleted.text)
         validate_response(deleted, document, item, 'delete')
         validate_response(self.client.delete(f'{self.route}/{job_id}', headers=REQUEST_HEADERS), document, item, 'delete')
+
+    def test_gallery_reference_edit_matches_the_contract(self):
+        document = self.contract()
+        path = '/api/people/{person_id}/edits/reference'
+        outfit = self.client.post('/api/people/create', headers=REQUEST_HEADERS,
+                                  data={'name': 'Outfit donor', 'canonical_index': '0'},
+                                  files=[('files', ('donor.png', PNG + b'donor', 'image/png'))])
+        self.assertEqual(outfit.status_code, 201, outfit.text)
+        donor = outfit.json()
+        url = f'{self.route}/reference'
+        body = {'id': uuid4().hex, 'still': 'stills/01.png', 'workflow': 'qwen-outfit-reference',
+                'gallery': {'person_id': donor['id'], 'photo': donor['canonical_still']}}
+        accepted = self.client.post(url, headers=REQUEST_HEADERS, json=body)
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        validate_response(accepted, document, path, 'post')
+        self.assertEqual(accepted.json()['id'], body['id'])
+        for label, response in (
+            ('marker', self.client.post(url, json=body)),
+            ('unknown character', self.client.post('/api/people/missing/edits/reference',
+                                                   headers=REQUEST_HEADERS, json=body)),
+            ('unlisted donor photo', self.client.post(url, headers=REQUEST_HEADERS, json=body | {
+                'id': uuid4().hex, 'gallery': {'person_id': donor['id'], 'photo': 'stills/missing.png'}})),
+            ('wrong body', self.client.post(url, headers=REQUEST_HEADERS, json={'id': uuid4().hex})),
+            ('not json', self.client.post(url, headers=REQUEST_HEADERS | {'Content-Type': 'text/plain'},
+                                          content=b'x')),
+        ):
+            with self.subTest(reference=label):
+                validate_response(response, document, path, 'post')
 
     def test_listing_describes_the_built_in_workflows_so_clients_need_no_key_table(self):
         listing = self.client.get(self.route).json()
