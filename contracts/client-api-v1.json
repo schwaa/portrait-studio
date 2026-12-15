@@ -838,8 +838,18 @@
               }
             }
           },
+          "415": {
+            "description": "The body was not JSON. Only JSON is published for this operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "413": {
-            "description": "The request body exceeds the 64 MiB server limit.",
+            "description": "The request body exceeds the 64 MiB server limit, or the outfit photo is larger than 16 MiB.",
             "content": {
               "application/json": {
                 "schema": {
@@ -859,7 +869,7 @@
             }
           },
           "400": {
-            "description": "The photo, the outfit photo or the workflow is not available, the body does not name one gallery photo, or the workflow does not use a reference image.",
+            "description": "The photo, the outfit photo or the workflow is not available, the body is not valid (a bad id, an unknown field, a missing gallery, a modifier over 1000 characters), or the workflow does not use a reference image. This route answers 400, never 422, for body problems.",
             "content": {
               "application/json": {
                 "schema": {
@@ -890,26 +900,6 @@
           },
           "409": {
             "description": "Another edit with this id is already stored with different inputs, or the renderer endpoint changed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "The id or another field is not valid.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationError"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "The body was not JSON. Only JSON is published for this operation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1959,8 +1949,7 @@
             "format": "uuid"
           },
           "still": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "workflow": {
             "type": "string",
@@ -1984,13 +1973,10 @@
             "additionalProperties": false,
             "properties": {
               "person_id": {
-                "type": "string",
-                "minLength": 1
+                "type": "string"
               },
               "photo": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 256
+                "type": "string"
               }
             }
           }

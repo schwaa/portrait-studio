@@ -668,6 +668,16 @@ class EditFlowContractTests(StudioHarness, unittest.TestCase):
         ):
             with self.subTest(reference=label):
                 validate_response(response, document, path, 'post')
+        declared = set(document['paths'][path]['post']['responses'])
+        self.assertNotIn('422', declared, 'this route maps body problems to 400, so 422 must not be promised')
+        for label, bad in (('bad id', body | {'id': 'nope'}),
+                           ('long modifier', body | {'id': uuid4().hex, 'modifier': 'y' * 1001}),
+                           ('extra field', body | {'id': uuid4().hex, 'prompt': 'x'}),
+                           ('no gallery', {'id': uuid4().hex, 'still': 'stills/01.png'})):
+            with self.subTest(status=label):
+                response = self.client.post(url, headers=REQUEST_HEADERS, json=bad)
+                self.assertEqual(response.status_code, 400, response.text)
+                validate_response(response, document, path, 'post')
 
     def test_listing_describes_the_built_in_workflows_so_clients_need_no_key_table(self):
         listing = self.client.get(self.route).json()
