@@ -148,7 +148,7 @@ profileForm.addEventListener('submit', async event => {
 document.addEventListener('DOMContentLoaded', async () => {
   const params = new URLSearchParams(location.search);
   const library = new URLSearchParams(params.get('library') ?? '');
-  byId('back-library').href = library.size ? `/?${library}` : '/';
+  byId('back-library').href = library.size ? `/library?${library}` : '/library';
   const notice = byId('character-notice');
   try {
     const data = await api(personApi);

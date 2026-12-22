@@ -19,20 +19,24 @@
 <body>
   <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"></nav></header>
   <main class="shell character-shell">
-    <a id="back-library" class="back-link" href="/">← Back to library</a>
+    <a id="back-library" class="back-link" href="/library">← Back to library</a>
     <p id="character-notice" class="notice" role="status">Opening character…</p>
     <article id="detail" aria-labelledby="person-name" hidden>
       <div class="character-heading">
         <div><span class="eyebrow">Character profile</span><h1 id="person-name"></h1><p id="description"></p>
           <button class="text-button" id="open-description" type="button">Edit description</button></div>
         <div class="actions">
-          <button id="open-edit" type="button">Edit photo</button>
           <button id="open-cast" type="button" class="secondary">Cast in Imagination Studio</button>
-          <button id="open-sheet-split" type="button" class="secondary">Split Krea2 sheet</button>
-          <button id="open-sheet-generate" type="button" class="secondary">Generate Krea2 sheet</button>
-          <button id="open-video-frame" type="button" class="secondary">Import frame from video</button>
-          <button id="open-training" type="button" class="secondary">Train LoRA</button>
-          <a class="download" id="download" download>Export character package</a>
+          <details class="character-tools">
+            <summary>More character tools</summary>
+            <div class="actions">
+              <button id="open-sheet-split" type="button" class="secondary">Split Krea2 sheet</button>
+              <button id="open-sheet-generate" type="button" class="secondary">Generate Krea2 sheet</button>
+              <button id="open-video-frame" type="button" class="secondary">Import frame from video</button>
+              <button id="open-training" type="button" class="secondary">Train LoRA</button>
+              <a class="download" id="download" download>Export character package</a>
+            </div>
+          </details>
         </div>
       </div>
       <div class="character-layout">
@@ -42,6 +46,7 @@
             <figcaption class="photo-caption">
               <span id="selected-caption"></span>
               <div class="actions">
+                <button id="open-edit" type="button">Edit photo</button>
                 <button id="make-default" type="button" class="secondary">Make default</button>
                 <button id="open-upscale" type="button" class="secondary" disabled>Upscale photo</button>
                 <button id="delete-render" type="button" class="danger secondary" hidden>Delete render</button>

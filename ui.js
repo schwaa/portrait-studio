@@ -123,10 +123,13 @@ function renderNav() {
   const nav = document.querySelector('header.bar > nav');
   if (!nav) return;
   const path = location.pathname;
-  const here = href => href === '/' ? path === '/' || path.startsWith('/characters/')
-    : path === href || path.startsWith(`${href}/`);
+  const here = href => {
+    if (href === '/') return path === '/' || path === '/planner';
+    if (href === '/library' && path.startsWith('/characters/')) return true;
+    return path === href || path.startsWith(`${href}/`);
+  };
   const links = [
-    ['/', 'Library'], ['/batches', 'Batches'], ['/planner', 'Episodes'],
+    ['/', 'Shows & episodes'], ['/library', 'Actor library'], ['/batches', 'Batches'],
     ['/workflows', 'Workflows'], ['/vision', 'Vision'], ['/studio', 'Connection'],
   ];
   nav.replaceChildren(...links.map(([href, label]) => {

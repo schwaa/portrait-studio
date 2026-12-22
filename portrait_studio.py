@@ -42,7 +42,8 @@ _TYPES = {
 }
 # Served pages whose URL is not the filename. Every other allowlisted file is served at /<name>.
 _PAGES = {
-    '/': 'index.html',
+    '/': 'planner.html',
+    '/library': 'index.html',
     '/studio': 'studio-connection.html',
     '/characters/{person_id}': 'character.html',
     '/planner': 'planner.html',

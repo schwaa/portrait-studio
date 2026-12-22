@@ -3,69 +3,97 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Episode Planner · Portrait Studio</title>
+  <title>Shows &amp; episodes · Portrait Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <script src="/ui.js" defer></script>
   <script src="/planner.js" defer></script>
 </head>
 <body>
   <header class="bar"><a class="brand" href="/">Portrait Studio</a><nav aria-label="Main navigation"></nav></header>
-  <main class="shell">
-    <h1>Episode planner</h1>
-    <p>Plan locally. Send one episode at a time to an existing Imagination Studio film.</p>
-    <section class="panel" aria-label="Shows">
-      <form id="new-show" class="actions">
-        <label>New show name <input name="name" maxlength="120" required></label>
-        <button>Create show</button>
-      </form>
-      <label>Show <select id="show-picker"></select></label>
-    </section>
-    <p id="planner-notice" class="notice" role="status"></p>
-    <section class="panel" id="show-editor" hidden>
-      <fieldset id="plan-controls">
-        <legend>Edit show plan</legend>
-        <label>Show name <input id="show-name" maxlength="120"></label>
-        <label class="roster-search">Find cast members <input id="roster-search" type="search" placeholder="Search the character library"></label>
-        <h2>Recurring cast</h2>
-        <div id="recurring-cast" class="trait-grid"></div>
-        <h2>Episodes</h2>
-        <div class="actions">
-          <label>Link an existing film <select id="link-film"></select></label>
-          <button id="link-episode" type="button">Link film</button>
-        </div>
-        <p id="film-notice" class="hint"></p>
-        <div id="episode-controls" hidden>
-          <label>Episode <select id="episode-picker"></select></label>
-          <h3>Recurring cast in this episode</h3>
-          <div id="episode-recurring" class="trait-grid"></div>
-          <h3>Guest cast for this episode</h3>
-          <div id="episode-guests" class="trait-grid"></div>
-          <fieldset id="episode-references" class="trait-grid">
-            <legend>Reference sets for this episode</legend>
-            <label>Cast member <select id="reference-member"></select></label>
-            <label>Reference set <select id="episode-reference-set"></select></label>
-            <label id="episode-pair-label" hidden>Reference pair <select id="episode-pair"><option value="dialogue">Close-up + Front</option><option value="wide">Front + Side</option></select></label>
-            <p id="episode-reference-notice" class="hint" role="status"></p>
+  <main class="shell planner-shell">
+    <div class="library-heading">
+      <div><h1>Shows &amp; episodes</h1><p>Make the case for a new episode, then hand its cast to Imagination Studio.</p></div>
+      <a class="download" href="/library">Actor library</a>
+    </div>
+    <div class="planner-layout">
+      <div class="planner-column">
+        <section class="panel" aria-label="Shows">
+          <form id="new-show">
+            <label>New show name <input name="name" maxlength="120" required></label>
+            <button class="secondary">Create show</button>
+          </form>
+          <label>Show <select id="show-picker"></select></label>
+        </section>
+        <section class="panel" id="show-panel" aria-label="Selected show" hidden>
+          <fieldset id="show-controls" class="plan-group">
+            <label>Show name <input id="show-name" maxlength="120"></label>
+            <h2>Episodes</h2>
+            <ul id="episode-list" class="episode-list"></ul>
+            <form id="new-episode">
+              <label>New episode title <input name="title" maxlength="120" required></label>
+              <button>Add episode</button>
+              <p id="episode-limit" class="hint" hidden>This show has 150 episodes, the most a plan can hold. Delete one to add another.</p>
+            </form>
+            <h2>Show regulars</h2>
+            <label>Find regulars <input id="roster-search" type="search" placeholder="Search the actor library"></label>
+            <div id="recurring-cast" class="cast-grid"></div>
+            <p id="regular-limit" class="hint" hidden>32 regulars selected, the most a show can hold.</p>
           </fieldset>
-          <button id="unlink-episode" type="button" class="secondary">Unlink from plan</button>
-        </div>
-        <div class="actions">
-          <button id="save-plan" type="button">Save plan</button>
-          <button id="discard-plan" type="button" class="secondary">Discard unsaved changes</button>
-        </div>
-      </fieldset>
-      <section id="transfer-controls" hidden>
-        <h2>Send episode to Studio</h2>
-        <p>Uses the reference pair selected for each character, or their default photo and remaining originals. Existing film cast is never removed or replaced.</p>
-        <button id="preview-cast" type="button" class="secondary">Preview cast</button>
-        <div id="cast-preview" hidden>
-          <h3 id="preview-film"></h3>
-          <p id="existing-cast"></p>
-          <ul id="planned-cast"></ul>
-          <button id="send-episode" type="button">Send this episode</button>
-        </div>
-      </section>
-    </section>
+        </section>
+      </div>
+      <div class="planner-column">
+        <p id="empty-plan" class="empty-state" hidden></p>
+        <section class="panel" id="episode-pane" aria-label="Selected episode" hidden>
+          <fieldset id="plan-controls" class="plan-group">
+            <label>Episode title <input id="episode-title" maxlength="120"></label>
+            <label>Episode pitch <textarea id="episode-pitch" rows="5" maxlength="2000"></textarea></label>
+            <h2>Returning regulars</h2>
+            <div id="episode-recurring" class="cast-grid"></div>
+            <h2>Guest stars</h2>
+            <div id="episode-guests" class="guest-list"></div>
+            <p id="guest-limit" class="hint" hidden>32 guest stars selected, the most an episode can hold.</p>
+            <label>Find guest stars <input id="guest-search" type="search" placeholder="Search by name or description"></label>
+            <div id="guest-candidates" class="cast-grid"></div>
+            <fieldset id="episode-references" class="trait-grid">
+              <legend>Reference sets for this episode</legend>
+              <label>Cast member <select id="reference-member"></select></label>
+              <label>Reference set <select id="episode-reference-set"></select></label>
+              <label id="episode-pair-label" hidden>Reference pair <select id="episode-pair"><option value="dialogue">Close-up + Front</option><option value="wide">Front + Side</option></select></label>
+              <p id="episode-reference-notice" class="hint" role="status"></p>
+            </fieldset>
+            <button id="delete-episode" type="button" class="danger secondary">Delete episode</button>
+          </fieldset>
+        </section>
+        <section class="panel" id="handoff" aria-labelledby="handoff-title" hidden>
+          <h2 id="handoff-title">Imagination Studio handoff</h2>
+          <fieldset id="link-controls" class="plan-group">
+            <label>Studio project <select id="link-film"></select></label>
+            <div class="actions">
+              <button id="link-episode" type="button" class="secondary">Link Studio project</button>
+              <button id="unlink-episode" type="button" class="secondary">Unlink Studio project</button>
+            </div>
+            <p id="film-notice" class="hint"></p>
+          </fieldset>
+          <div id="transfer-controls" hidden>
+            <p>Uses the reference pair selected for each character, or their default photo and remaining originals. Existing film cast is never removed or replaced.</p>
+            <button id="preview-cast" type="button" class="secondary">Preview cast</button>
+            <div id="cast-preview" hidden>
+              <h3 id="preview-film"></h3>
+              <p id="existing-cast"></p>
+              <ul id="planned-cast"></ul>
+              <button id="send-episode" type="button">Send this episode</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+    <div class="save-row">
+      <div class="actions" id="save-actions" hidden>
+        <button id="save-plan" type="button">Save plan</button>
+        <button id="discard-plan" type="button" class="secondary">Discard unsaved changes</button>
+      </div>
+      <p id="planner-notice" class="notice" role="status"></p>
+    </div>
   </main>
 </body>
 </html>

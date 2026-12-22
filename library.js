@@ -170,7 +170,7 @@ async function loadPeople(params, targetPage, restore = false) {
     }
     page = library.page;
     const current = parameters(page);
-    history.replaceState(null, '', current.size ? `/?${current}` : '/');
+    history.replaceState(null, '', current.size ? `/library?${current}` : '/library');
     updateChips(current);
     renderPeople(library);
     const unavailable = library.unavailable ? ` · ${library.unavailable} unavailable` : '';

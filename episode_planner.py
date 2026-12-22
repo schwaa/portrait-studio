@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from http_guards import person_reader, require_marker
 from local_store import sibling_root, write_atomic
@@ -31,11 +31,30 @@ class ReferenceChoice(BaseModel):
     mode: Literal['dialogue', 'wide']
 
 
+class GuestPitch(BaseModel):
+    role: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ''
+    why: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] = ''
+
+
 class Episode(BaseModel):
-    film_id: FilmID
+    """A local draft (episode_id) and/or a link to a Studio film. Pitch text never leaves this app."""
+
+    episode_id: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
+    film_id: FilmID | None = None
+    title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ''
+    pitch: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ''
     guests: list[PersonID] = Field(default_factory=list, max_length=32)
+    guest_pitches: dict[PersonID, GuestPitch] = Field(default_factory=dict, max_length=32)
     exclude: list[PersonID] = Field(default_factory=list, max_length=32)
     references: dict[PersonID, ReferenceChoice] = Field(default_factory=dict, max_length=64)
+
+    @model_validator(mode='after')
+    def identified(self):
+        if self.episode_id is None and self.film_id is None:
+            raise ValueError('An episode needs a draft ID or a Studio film.')
+        if self.episode_id is not None and not self.title:
+            raise ValueError('An episode draft needs a title.')
+        return self
 
 
 class Plan(NewShow, Revision):
@@ -84,7 +103,7 @@ def planner_routes(library, studio):
 
     @router.put('/{show_id}', dependencies=[Depends(marker)])
     def update_show(show_id: UUID, plan: Plan):
-        films = set()
+        films, drafts = set(), set()
         recurring = set(plan.recurring)
         members = recurring.copy()
         if len(recurring) != len(plan.recurring):
@@ -94,7 +113,14 @@ def planner_routes(library, studio):
             if (episode.film_id in films or len(guests) != len(episode.guests)
                     or len(excluded) != len(episode.exclude) or guests & recurring or not excluded <= recurring):
                 raise HTTPException(400, 'Each film and character can be selected only once; skip only recurring characters.')
-            films.add(episode.film_id)
+            if episode.episode_id in drafts:
+                raise HTTPException(400, 'Each episode draft can appear only once.')
+            if not episode.guest_pitches.keys() <= guests:
+                raise HTTPException(400, 'Pitch roles only for guests in that episode.')
+            if episode.film_id:
+                films.add(episode.film_id)
+            if episode.episode_id:
+                drafts.add(episode.episode_id)
             members.update(guests)
             if not episode.references.keys() <= ((recurring - excluded) | guests):
                 raise HTTPException(400, 'Assign reference sets only to characters in that episode.')

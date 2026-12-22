@@ -63,6 +63,64 @@ class EpisodePlannerTests(StudioHarness, unittest.TestCase):
         self.assertIn(PNG + b'edited', self.uploads[0])
         self.assertNotIn(PNG + b'edited', self.uploads[1])
 
+    def test_local_episode_pitch_and_guest_notes_survive_reload_then_link(self):
+        guest = self.client.post('/api/people/create', headers=HEADERS,
+                                 data={'name': 'Guest', 'canonical_index': '0'},
+                                 files={'files': ('guest.png', PNG)}).json()['id']
+        show = self.client.post('/api/shows', headers=HEADERS, json={'name': 'Drafts'}).json()
+        url = f"/api/shows/{show['id']}"
+        first = {'episode_id': 'a' * 32, 'title': 'The Missing Reel', 'pitch': 'A missing reel points to an inside job.',
+                 'guests': [guest], 'guest_pitches': {guest: {'role': 'Projectionist', 'why': 'Knows the old theatre.'}}}
+        second = {'episode_id': 'b' * 32, 'title': 'Second draft'}
+        plan = {'revision': 1, 'name': show['name'], 'recurring': [self.person['id']], 'episodes': [first, second]}
+        saved = self.client.put(url, headers=HEADERS, json=plan)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        client = self.new_client()
+        stored = client.get('/api/shows').json()[0]['episodes']
+        self.assertEqual([row['film_id'] for row in stored], [None, None])
+        self.assertEqual(stored[0]['pitch'], first['pitch'])
+        self.assertEqual(stored[0]['guest_pitches'], first['guest_pitches'])
+        self.assertEqual((stored[1]['title'], stored[1]['pitch'], stored[1]['guest_pitches']), ('Second draft', '', {}))
+        preview = f'{url}/episodes/test-film/preview'
+        self.assertEqual(client.get(preview).status_code, 404)
+        self.assertEqual(self.uploads, [])
+
+        plan['revision'] = saved.json()['revision']
+        first['film_id'] = 'test-film'
+        linked = client.put(url, headers=HEADERS, json=plan)
+        self.assertEqual(linked.status_code, 200, linked.text)
+        self.assertEqual([row['name'] for row in client.get(preview).json()['planned']], ['Mara', 'Guest'])
+        self.assertEqual(self.uploads, [])
+        client.post(f'{url}/episodes/test-film/send', headers=HEADERS,
+                    json={'revision': linked.json()['revision']}).raise_for_status()
+        self.assertEqual([a['name'] for a in self.film['characters']], ['Keep me', 'Mara', 'Guest'])
+        sent = str(self.film)
+        for private in ('Projectionist', 'old theatre', 'Missing Reel', 'inside job'):
+            self.assertNotIn(private, sent)
+        self.assertIsNone(client.get('/api/shows').json()[0]['episodes'][1]['film_id'])
+
+        plan['revision'] = linked.json()['revision']
+        first['film_id'] = None
+        unlinked = client.put(url, headers=HEADERS, json=plan).json()['episodes'][0]
+        for key in ('episode_id', 'pitch', 'guests', 'guest_pitches'):
+            self.assertEqual(unlinked[key], first[key])
+        self.assertEqual(client.get(preview).status_code, 404)
+
+    def test_rejects_conflicting_or_invalid_drafts(self):
+        show = self.client.post('/api/shows', headers=HEADERS, json={'name': 'Invalid'}).json()
+        url = f"/api/shows/{show['id']}"
+        draft = {'episode_id': 'a' * 32, 'title': 'Draft'}
+
+        def status(*episodes):
+            return self.client.put(url, headers=HEADERS, json={
+                'revision': 1, 'name': show['name'], 'recurring': [], 'episodes': list(episodes)}).status_code
+
+        self.assertEqual(status(draft | {'title': '  '}), 422)
+        self.assertEqual(status({'title': 'No identity'}), 422)
+        self.assertEqual(status(draft, draft), 400)
+        self.assertEqual(status(draft | {'guest_pitches': {self.person['id']: {'role': 'Cameo'}}}), 400)
+        self.assertEqual(self.client.get('/api/shows').json(), [show])
+
     def test_update_show_rejects_invalid_roster(self):
         guest = self.client.post('/api/people/create', headers=HEADERS,
                                  data={'name': 'Guest', 'canonical_index': '0'},
