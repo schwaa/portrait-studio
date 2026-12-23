@@ -200,34 +200,37 @@ button.visually-hidden:focus-visible { position: static; width: auto; height: au
   .character-tools > .actions { right: auto; left: 0; }
 }
 .planner-shell { width: min(calc(100% - 2rem), 88rem); margin-block: clamp(1.3rem, 3vw, 3rem); }
-.planner-layout { display: grid; grid-template-columns: minmax(14rem, 19rem) minmax(0, 1fr); align-items: start; gap: 1rem; }
 .planner-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
-.plan-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; min-width: 0; margin: 0; padding: 0; border: 0; }
-.planner-layout label:not(.roster-check, .guest-pick) { display: grid; gap: .3rem; min-width: 0; }
-.planner-layout select { width: 100%; min-width: 0; }
-.planner-layout textarea { resize: vertical; }
-.planner-layout .plan-group > button { justify-self: start; }
-.episode-list { display: grid; gap: .4rem; list-style: none; margin: 0; padding: 0; }
-.episode-list button { width: 100%; justify-content: space-between; gap: .6rem; text-align: left; overflow-wrap: anywhere; }
+.plan-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; min-width: 0; }
+fieldset.plan-group { margin: 0; padding: 0; border: 0; }
+.planner-column label:not(.roster-check) { display: grid; gap: .3rem; min-width: 0; }
+.planner-column select { width: 100%; min-width: 0; }
+.planner-column textarea { resize: vertical; }
+.planner-column .plan-group > button, .planner-column form > button { justify-self: start; }
+.planner-column form { margin: 0; }
+.show-row { display: flex; flex-wrap: wrap; align-items: end; gap: .7rem; }
+.show-row label { flex: 0 1 24rem; }
+.episode-list { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; margin: 0; padding: 0; min-width: 0; }
+.episode-list:empty { display: none; }
+.episode-list button { gap: .6rem; text-align: left; overflow-wrap: anywhere; }
 .episode-list button span { min-width: 0; }
 .episode-list button[aria-current] { border-color: var(--accent); background: var(--raised); }
-.cast-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); gap: .5rem; }
+.cast-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: .65rem; }
 .actor-thumb { width: 2.5rem; height: 3.2rem; flex-shrink: 0; object-fit: cover; border-radius: .25rem; background: var(--raised); }
-.guest-pick { display: flex; align-items: center; gap: .5rem; min-width: 0; min-height: 44px; padding: .4rem; border: 1px solid var(--border); border-radius: .55rem; overflow-wrap: anywhere; cursor: pointer; }
-.guest-pick span { flex: 1; min-width: 0; }
-.guest-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .65rem; }
-.guest-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; min-width: 0; margin: 0; padding: .7rem; border: 1px solid var(--border); border-radius: .65rem; overflow-wrap: anywhere; }
-.guest-card button { justify-self: start; }
+.cast-card { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .5rem; min-width: 0; margin: 0; padding: .7rem; border: 1px solid var(--border); border-radius: .65rem; overflow-wrap: anywhere; }
+.cast-card button { justify-self: start; }
+.cast-card .actor-thumb { width: 100%; height: auto; aspect-ratio: 4 / 5; object-position: center 24%; }
+#picker-status { margin: .8rem 0 .5rem; }
+#picker-traits { margin-top: .6rem; }
+#cast-picker .person { display: flex; flex-direction: column; }
+.pick-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: auto; padding: 0 .6rem .7rem; }
+.pick-actions button { flex: 1 0 auto; justify-content: center; padding-inline: .35rem; }
+.pick-actions button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); }
+#picker-more { margin-top: .8rem; }
 .save-row { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: 1rem; padding-block: .6rem; background: var(--canvas); border-top: 1px solid var(--border); }
 .save-row p { margin: 0; }
 html:has(.save-row) { scroll-padding-bottom: 8rem; }
-.planner-column > section > label { display: grid; margin-top: .8rem; }
 #handoff h2 { margin-bottom: .8rem; }
-@media (max-width: 48rem) {
-  .planner-layout { grid-template-columns: minmax(0, 1fr); }
-}
-.roster-search { display: grid; gap: .3rem; max-width: 32rem; margin: 1rem 0; }
-.roster-limit { grid-column: 1 / -1; margin: .2rem 0 .6rem; }
 #batch-people label { display: flex; }
 #batch-results { padding-inline-start: 1.25rem; }
 #batch-results li { padding-block: .35rem; }

@@ -15,45 +15,40 @@
       <div><h1>Shows &amp; episodes</h1><p>Make the case for a new episode, then hand its cast to Imagination Studio.</p></div>
       <a class="download" href="/library">Actor library</a>
     </div>
-    <div class="planner-layout">
-      <div class="planner-column">
-        <section class="panel" aria-label="Shows">
-          <form id="new-show">
-            <label>New show name <input name="name" maxlength="120" required></label>
-            <button class="secondary">Create show</button>
-          </form>
-          <label>Show <select id="show-picker"></select></label>
-        </section>
-        <section class="panel" id="show-panel" aria-label="Selected show" hidden>
-          <fieldset id="show-controls" class="plan-group">
-            <label>Show name <input id="show-name" maxlength="120"></label>
-            <h2>Episodes</h2>
-            <ul id="episode-list" class="episode-list"></ul>
-            <form id="new-episode">
-              <label>New episode title <input name="title" maxlength="120" required></label>
-              <button>Add episode</button>
-              <p id="episode-limit" class="hint" hidden>This show has 150 episodes, the most a plan can hold. Delete one to add another.</p>
-            </form>
-            <h2>Show regulars</h2>
-            <label>Find regulars <input id="roster-search" type="search" placeholder="Search the actor library"></label>
-            <div id="recurring-cast" class="cast-grid"></div>
-            <p id="regular-limit" class="hint" hidden>32 regulars selected, the most a show can hold.</p>
+    <div class="planner-column">
+        <section class="panel plan-group" aria-label="Shows">
+          <div class="show-row">
+            <label>Show <select id="show-picker"></select></label>
+            <button id="rename-show" type="button" class="secondary" aria-expanded="false" aria-controls="show-controls" hidden>Rename</button>
+            <button id="show-new-show" type="button" class="secondary" aria-expanded="false" aria-controls="new-show">+ New show</button>
+          </div>
+          <fieldset id="show-controls" class="plan-group" hidden>
+            <label>Rename this show <input id="show-name" maxlength="120"></label>
           </fieldset>
+          <form id="new-show" hidden>
+            <label>New show name <input name="name" maxlength="120" required></label>
+            <button>Create show</button>
+          </form>
         </section>
-      </div>
-      <div class="planner-column">
+        <section class="panel plan-group" id="show-panel" aria-labelledby="episodes-title" hidden>
+          <h2 id="episodes-title">Episodes</h2>
+          <div class="actions">
+            <ul id="episode-list" class="episode-list"></ul>
+            <button id="show-new-episode" type="button" class="secondary" aria-expanded="false" aria-controls="new-episode">+ New episode</button>
+          </div>
+          <form id="new-episode" hidden>
+            <label>New episode title <input name="title" maxlength="120" required></label>
+            <button>Add episode</button>
+          </form>
+          <p id="episode-limit" class="hint" hidden>This show has 150 episodes, the most a plan can hold. Delete one to add another.</p>
+        </section>
         <p id="empty-plan" class="empty-state" hidden></p>
         <section class="panel" id="episode-pane" aria-label="Selected episode" hidden>
           <fieldset id="plan-controls" class="plan-group">
             <label>Episode title <input id="episode-title" maxlength="120"></label>
             <label>Episode pitch <textarea id="episode-pitch" rows="5" maxlength="2000"></textarea></label>
-            <h2>Returning regulars</h2>
-            <div id="episode-recurring" class="cast-grid"></div>
-            <h2>Guest stars</h2>
-            <div id="episode-guests" class="guest-list"></div>
-            <p id="guest-limit" class="hint" hidden>32 guest stars selected, the most an episode can hold.</p>
-            <label>Find guest stars <input id="guest-search" type="search" placeholder="Search by name or description"></label>
-            <div id="guest-candidates" class="cast-grid"></div>
+            <div class="detail-heading"><h2>Cast</h2><button id="add-cast" type="button">+ Add cast</button></div>
+            <div id="episode-cast" class="cast-grid"></div>
             <fieldset id="episode-references" class="trait-grid">
               <legend>Reference sets for this episode</legend>
               <label>Cast member <select id="reference-member"></select></label>
@@ -85,8 +80,18 @@
             </div>
           </div>
         </section>
-      </div>
     </div>
+    <dialog id="cast-picker" class="sheet-dialog" aria-labelledby="picker-title">
+      <div class="detail-heading"><h2 id="picker-title">Add cast</h2><form method="dialog"><button class="secondary">Done</button></form></div>
+      <p class="hint">Regulars appear in every episode of the show. Guests appear in this episode only.</p>
+      <input id="picker-search" type="search" placeholder="Search by name or description" aria-label="Search actors">
+      <div id="picker-traits" class="trait-grid"></div>
+      <p id="picker-status" role="status"></p>
+      <p id="regular-limit" class="hint" hidden>32 regulars selected, the most a show can hold.</p>
+      <p id="guest-limit" class="hint" hidden>32 guest stars selected, the most an episode can hold.</p>
+      <ul id="picker-people" class="people"></ul>
+      <button id="picker-more" type="button" class="secondary" hidden>Show more</button>
+    </dialog>
     <div class="save-row">
       <div class="actions" id="save-actions" hidden>
         <button id="save-plan" type="button">Save plan</button>

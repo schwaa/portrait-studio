@@ -123,8 +123,7 @@ function renderPeople(library) {
     image.alt = '';
     image.loading = 'lazy';
     image.decoding = 'async';
-    image.src = photo.startsWith('look:') ? `/api/people/${person.id}/edits/${photo.slice(5)}/thumbnail`
-      : `${stillUrl(person, photo)}/thumbnail`;
+    image.src = photoUrl(person, photo);
     const info = node('div', undefined, 'person-caption');
     info.append(node('strong', person.name), node('small', match ? `Match: ${match.name}` :
       `${person.stills.length} reference ${person.stills.length === 1 ? 'photo' : 'photos'}`, match ? 'match-label' : 'hint'));

@@ -9,7 +9,13 @@ const newEpisode = byId('new-episode');
 const episodeList = byId('episode-list');
 const titleInput = byId('episode-title');
 const pitchInput = byId('episode-pitch');
-const guestSearch = byId('guest-search');
+const picker = byId('cast-picker');
+const pickerSearch = byId('picker-search');
+const pickerTraits = byId('picker-traits');
+const pickerPeople = byId('picker-people');
+const renameShow = byId('rename-show');
+const showNewShow = byId('show-new-show');
+const showNewEpisode = byId('show-new-episode');
 const notice = byId('planner-notice');
 const castPreview = byId('cast-preview');
 let shows = [];
@@ -43,7 +49,10 @@ function syncControls() {
   for (const input of newShow.elements) input.disabled = busy || dirty;
   for (const id of ['show-controls', 'plan-controls', 'link-controls']) byId(id).disabled = busy;
   const full = draft?.episodes.length >= EPISODE_LIMIT;
-  for (const input of newEpisode.elements) input.disabled = full;
+  showNewShow.disabled = busy || dirty;
+  renameShow.disabled = busy;
+  showNewEpisode.disabled = busy || full;
+  for (const input of newEpisode.elements) input.disabled = busy || full;
   byId('episode-limit').hidden = !full;
   byId('save-actions').hidden = !draft;
   byId('save-plan').disabled = busy || !dirty || !draft?.name.trim() || titleMissing();
@@ -78,18 +87,11 @@ function toggle(ids, id, checked) {
   else ids.splice(ids.indexOf(id), 1);
 }
 
-function checkRow(person, checked, onChange) {
-  const label = node('label', undefined, 'roster-check');
-  const input = node('input');
-  input.type = 'checkbox';
-  input.checked = checked;
-  input.dataset.person = person.id;
-  input.addEventListener('change', () => onChange(person.id, input.checked));
-  label.append(input, person.name);
-  return label;
+function reveal(button, panel, open) {
+  panel.hidden = !open;
+  button.setAttribute('aria-expanded', String(open));
+  if (open) panel.querySelector('input').focus();
 }
-
-function emptyRow(text) { return node('p', text, 'hint roster-limit'); }
 
 function thumbnail(person) {
   const image = node('img', undefined, 'actor-thumb');
@@ -153,14 +155,36 @@ function updateMemberReference() {
 referenceSet.addEventListener('change', updateMemberReference);
 referenceMode.addEventListener('change', updateMemberReference);
 
-function drawReturning(selected) {
-  const container = byId('episode-recurring');
-  container.replaceChildren(...draft.recurring.map(id => checkRow(actor(id), !selected.exclude.includes(id), (id, checked) => {
-    toggle(selected.exclude, id, !checked);
+function castCard(id, kind, ...content) {
+  const person = actor(id);
+  const card = node('fieldset', undefined, 'cast-card');
+  card.dataset.person = id;
+  card.append(node('legend', `${person.name} · ${kind}`), thumbnail(person), ...content);
+  return card;
+}
+
+function actionButton(text, onClick) {
+  const button = node('button', text, 'secondary');
+  button.type = 'button';
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+function regularCard(selected, id) {
+  const label = node('label', undefined, 'roster-check');
+  const input = node('input');
+  input.type = 'checkbox';
+  input.checked = !selected.exclude.includes(id);
+  input.addEventListener('change', () => {
+    toggle(selected.exclude, id, !input.checked);
     drawReferenceMembers(selected);
     markDirty();
-  })));
-  if (!draft.recurring.length) container.append(emptyRow('No show regulars yet.'));
+  });
+  label.append(input, 'In this episode');
+  return castCard(id, 'Regular', label, actionButton('Remove from show', () => {
+    setRegular(id, false);
+    byId('add-cast').focus();
+  }));
 }
 
 function pitchField(selected, id, key, label, maxLength, rows) {
@@ -182,90 +206,127 @@ function pitchField(selected, id, key, label, maxLength, rows) {
 }
 
 function removeGuest(selected, id) {
+  if (selected.guest_pitches?.[id]
+    && !confirm(`Remove ${actor(id).name} and delete their role notes for this episode?`)) return;
   toggle(selected.guests, id, false);
   delete selected.guest_pitches?.[id];
   delete selected.references?.[id];
-  drawGuests(selected);
+  drawCast(selected);
   drawReferenceMembers(selected);
   markDirty();
-  guestSearch.focus();
 }
 
-function drawGuests(selected) {
-  const container = byId('episode-guests');
-  container.replaceChildren(...selected.guests.map(id => {
-    const person = actor(id);
-    const card = node('fieldset', undefined, 'guest-card');
-    card.dataset.person = id;
-    const remove = node('button', `Remove ${person.name}`, 'secondary');
-    remove.type = 'button';
-    remove.addEventListener('click', () => removeGuest(selected, id));
-    card.append(node('legend', person.name), thumbnail(person),
-      pitchField(selected, id, 'role', 'Role', 120),
-      pitchField(selected, id, 'why', 'Why this actor fits', 1000, 3),
-      remove);
-    return card;
-  }));
-  if (!selected.guests.length) container.textContent = 'No guest stars yet.';
-  drawCandidates(selected);
+function guestCard(selected, id) {
+  return castCard(id, 'Guest',
+    pitchField(selected, id, 'role', 'Role', 120),
+    pitchField(selected, id, 'why', 'Why this actor fits', 1000, 3),
+    actionButton('Remove from episode', () => {
+      removeGuest(selected, id);
+      byId('add-cast').focus();
+    }));
 }
 
-function drawCandidates(selected) {
-  const full = selected.guests.length >= CAST_LIMIT;
-  byId('guest-limit').hidden = !full;
-  const taken = new Set([...draft.recurring, ...selected.guests]);
-  const query = guestSearch.value.trim().toLowerCase();
-  const matches = people.filter(person => !taken.has(person.id)
-    && (!query || `${person.name}\n${person.description ?? ''}`.toLowerCase().includes(query)));
-  const visible = matches.slice(0, 24);
-  const container = byId('guest-candidates');
-  container.replaceChildren(...visible.map(person => {
-    const label = node('label', undefined, 'guest-pick');
-    const input = node('input');
-    input.type = 'checkbox';
-    input.disabled = full;
-    input.setAttribute('aria-label', `Add ${person.name}`);
-    input.addEventListener('change', () => {
+function drawCast(selected) {
+  const container = byId('episode-cast');
+  container.replaceChildren(...draft.recurring.map(id => regularCard(selected, id)),
+    ...selected.guests.map(id => guestCard(selected, id)));
+  if (!container.children.length) container.append(node('p', 'No cast yet.', 'hint'));
+}
+
+// Updates buttons in place so a click never redraws the grid or drops focus.
+function syncPicker() {
+  const selected = episode();
+  if (!selected) return;
+  const regularsFull = draft.recurring.length >= CAST_LIMIT;
+  const guestsFull = selected.guests.length >= CAST_LIMIT;
+  byId('regular-limit').hidden = !regularsFull;
+  byId('guest-limit').hidden = !guestsFull;
+  for (const item of pickerPeople.children) {
+    const [regular, guest] = item.querySelectorAll('button');
+    const isRegular = draft.recurring.includes(item.dataset.person);
+    const isGuest = selected.guests.includes(item.dataset.person);
+    regular.setAttribute('aria-pressed', String(isRegular));
+    guest.setAttribute('aria-pressed', String(isGuest));
+    regular.disabled = regularsFull && !isRegular;
+    guest.disabled = isRegular || (guestsFull && !isGuest);
+  }
+}
+
+function pickerCard(person, match, preferred) {
+  const photo = match ? (match.id ? `look:${match.id}` : person.canonical_still) : preferred ?? person.canonical_still;
+  const image = node('img');
+  image.alt = '';
+  image.loading = 'lazy';
+  image.decoding = 'async';
+  image.src = photoUrl(person, photo);
+  const info = node('div', undefined, 'person-caption');
+  info.append(node('strong', person.name));
+  if (match?.id) info.append(node('small', `Match: ${match.name}`, 'match-label'));
+  const regular = actionButton('Regular', () => {
+    setRegular(person.id, !draft.recurring.includes(person.id));
+    syncPicker();
+  });
+  regular.setAttribute('aria-label', `Regular: ${person.name}`);
+  const guest = actionButton('Guest', () => {
+    const selected = episode();
+    if (selected.guests.includes(person.id)) removeGuest(selected, person.id);
+    else {
       selected.guests.push(person.id);
-      drawGuests(selected);
+      drawCast(selected);
       drawReferenceMembers(selected);
       markDirty();
-      byId('episode-guests').querySelector(`[data-person="${CSS.escape(person.id)}"] [name="role"]`).focus();
-    });
-    label.append(thumbnail(person), node('span', person.name), input);
-    return label;
-  }));
-  if (!visible.length) container.append(emptyRow(people.length ? 'No available actors match.' : 'Add actors in the actor library first.'));
-  if (visible.length < matches.length) {
-    container.append(node('p', `Showing ${visible.length} of ${matches.length}. Search to narrow the list.`, 'hint roster-limit'));
-  }
+    }
+    syncPicker();
+  });
+  guest.setAttribute('aria-label', `Guest: ${person.name}`);
+  const buttons = node('div', undefined, 'pick-actions');
+  buttons.append(regular, guest);
+  const card = node('div', undefined, 'person');
+  card.append(image, info, buttons);
+  const item = node('li');
+  item.dataset.person = person.id;
+  item.append(card);
+  return item;
 }
 
-function drawRecurring() {
-  const query = byId('roster-search').value.trim().toLowerCase();
-  const missing = draft.recurring.filter(id => !peopleById.has(id)).map(actor);
-  const matches = [...missing, ...people].filter(person => !query || person.name.toLowerCase().includes(query));
-  const regulars = new Set(draft.recurring);
-  const selected = matches.filter(person => regulars.has(person.id));
-  const visible = [...selected,
-    ...matches.filter(person => !regulars.has(person.id)).slice(0, Math.max(0, 24 - selected.length))];
-  const container = byId('recurring-cast');
-  container.replaceChildren(...visible.map(person => checkRow(person, regulars.has(person.id), setRegular)));
-  if (!visible.length) container.append(emptyRow(people.length ? 'No actors match.' : 'Add actors in the actor library first.'));
-  if (visible.length < matches.length) {
-    container.append(node('p', `Showing ${visible.length} of ${matches.length}. Search to narrow the list.`, 'hint roster-limit'));
-  }
-  syncRegularLimit();
-}
-
-// Updates the cap in place so a click never reorders the list under the pointer or drops focus.
-function syncRegularLimit() {
-  const full = draft.recurring.length >= CAST_LIMIT;
-  byId('regular-limit').hidden = !full;
-  for (const input of byId('recurring-cast').querySelectorAll('input')) input.disabled = full && !input.checked;
+let pickerPage = 1;
+let pickerRequest = 0;
+async function loadPicker(page = 1) {
+  const request = ++pickerRequest;
+  const params = new URLSearchParams({page, limit: 24});
+  if (pickerSearch.value.trim()) params.set('q', pickerSearch.value.trim());
+  for (const select of pickerTraits.querySelectorAll('select')) if (select.value) params.set(select.name, select.value);
+  const status = byId('picker-status');
+  const more = byId('picker-more');
+  status.textContent = 'Loading actors…';
+  more.hidden = true;
+  if (page === 1) pickerPeople.replaceChildren();
+  try {
+    const library = await api(`/api/people?${params}`);
+    if (request !== pickerRequest) return;
+    if (!profileOptions) {
+      profileOptions = library.profile_options;
+      profileFields(pickerTraits, {}, true);
+    }
+    pickerPage = library.page;
+    for (const person of library.people) {
+      if (!peopleById.has(person.id)) people.push(person);
+      peopleById.set(person.id, person);
+    }
+    pickerPeople.append(...library.people.map(person =>
+      pickerCard(person, library.matches[person.id], library.default_photos[person.id])));
+    status.textContent = library.total ? `${library.total} ${library.total === 1 ? 'actor' : 'actors'}`
+      : params.size > 2 ? 'No actors match. Remove a filter or change the search.' : 'Add actors in the actor library first.';
+    more.hidden = pickerPeople.children.length >= library.total;
+    syncPicker();
+  } catch (error) { if (request === pickerRequest) status.textContent = error.message; }
 }
 
 function setRegular(id, checked) {
+  const affected = draft.episodes.filter(item => checked ? item.guest_pitches?.[id]
+    : item.exclude.includes(id) || item.references?.[id]).map(episodeLabel);
+  const loss = checked ? 'guest role notes' : 'reference set and skip choices';
+  if (affected.length && !confirm(`This deletes ${actor(id).name}'s ${loss} in: ${affected.join(', ')}. Continue?`)) return;
   toggle(draft.recurring, id, checked);
   for (const item of draft.episodes) {
     if (checked) {
@@ -276,7 +337,6 @@ function setRegular(id, checked) {
       if (!item.guests.includes(id)) delete item.references?.[id];
     }
   }
-  syncRegularLimit();
   drawEpisode();
   markDirty();
 }
@@ -340,17 +400,16 @@ function drawEpisode() {
   if (!selected) return;
   titleInput.value = selected.title ?? '';
   pitchInput.value = selected.pitch ?? '';
-  drawReturning(selected);
-  drawGuests(selected);
+  drawCast(selected);
   drawReferenceMembers(selected);
 }
 
 function drawPlan() {
   byId('show-panel').hidden = !draft;
+  renameShow.hidden = !draft;
   if (draft) {
     byId('show-name').value = draft.name;
     if (!episode()) selectedEpisodeKey = draft.episodes[0] ? episodeKey(draft.episodes[0]) : '';
-    drawRecurring();
     drawEpisodeList();
   }
   drawEpisode();
@@ -366,6 +425,12 @@ function selectShow(id) {
   showPicker.value = id;
   clearPreview();
   drawPlan();
+  byId('show-controls').hidden = true;
+  renameShow.setAttribute('aria-expanded', 'false');
+  newShow.hidden = shows.length > 0;
+  showNewShow.setAttribute('aria-expanded', String(!newShow.hidden));
+  newEpisode.hidden = !draft || draft.episodes.length > 0;
+  showNewEpisode.setAttribute('aria-expanded', String(!newEpisode.hidden));
 }
 
 showPicker.addEventListener('change', () => selectShow(showPicker.value));
@@ -388,10 +453,14 @@ newEpisode.addEventListener('submit', event => {
   draft.episodes.push(item);
   selectedEpisodeKey = episodeKey(item);
   newEpisode.reset();
+  reveal(showNewEpisode, newEpisode, false);
   drawPlan();
   markDirty();
   pitchInput.focus();
 });
+renameShow.addEventListener('click', () => reveal(renameShow, byId('show-controls'), byId('show-controls').hidden));
+showNewShow.addEventListener('click', () => reveal(showNewShow, newShow, newShow.hidden));
+showNewEpisode.addEventListener('click', () => reveal(showNewEpisode, newEpisode, newEpisode.hidden));
 byId('show-name').addEventListener('input', event => { draft.name = event.target.value; markDirty(); });
 titleInput.addEventListener('input', () => {
   episode().title = titleInput.value;
@@ -400,19 +469,17 @@ titleInput.addEventListener('input', () => {
 });
 pitchInput.addEventListener('input', () => { episode().pitch = pitchInput.value; markDirty(); });
 
-let rosterTimer;
-byId('roster-search').addEventListener('input', () => {
-  clearTimeout(rosterTimer);
-  rosterTimer = setTimeout(() => { if (draft) drawRecurring(); }, 200);
+byId('add-cast').addEventListener('click', () => {
+  picker.showModal();
+  loadPicker();
 });
-let guestTimer;
-guestSearch.addEventListener('input', () => {
-  clearTimeout(guestTimer);
-  guestTimer = setTimeout(() => {
-    const selected = episode();
-    if (selected) drawCandidates(selected);
-  }, 200);
+let pickerTimer;
+pickerSearch.addEventListener('input', () => {
+  clearTimeout(pickerTimer);
+  pickerTimer = setTimeout(() => loadPicker(), 200);
 });
+pickerTraits.addEventListener('change', () => loadPicker());
+byId('picker-more').addEventListener('click', () => loadPicker(pickerPage + 1));
 
 linkFilm.addEventListener('change', syncControls);
 byId('link-episode').addEventListener('click', () => {
@@ -447,7 +514,7 @@ byId('delete-episode').addEventListener('click', () => {
   drawPlan();
   markDirty();
   if (episode()) focusEpisodeButton();
-  else newEpisode.elements.title.focus();
+  else showNewEpisode.focus();
 });
 byId('discard-plan').addEventListener('click', () => {
   selectShow(draft.id);

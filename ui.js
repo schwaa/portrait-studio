@@ -34,6 +34,11 @@ function stillUrl(person, path) {
   return `/api/people/${encodeURIComponent(person.id)}/stills/${encodeURIComponent(path.split('/')[1])}`;
 }
 
+function photoUrl(person, photo) {
+  return photo.startsWith('look:') ? `/api/people/${person.id}/edits/${photo.slice(5)}/thumbnail`
+    : `${stillUrl(person, photo)}/thumbnail`;
+}
+
 function personIdFromPath() {
   const segment = location.pathname.split('/').filter(Boolean).at(-1) || '';
   try { return decodeURIComponent(segment); }
