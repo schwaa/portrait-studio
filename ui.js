@@ -49,6 +49,23 @@ function personEndpoint(id = personIdFromPath(), suffix = '') {
   return `/api/people/${encodeURIComponent(id)}${suffix}`;
 }
 
+const givenNames = ['Avery', 'Amara', 'Arden', 'Cass', 'Cleo', 'Dakota', 'Dara', 'Eden', 'Ellis', 'Emery',
+  'Isla', 'Jules', 'Kai', 'Kit', 'Lena', 'Mara', 'Micah', 'Morgan', 'Nico', 'Noor', 'Remy', 'Riley',
+  'Rowan', 'Sage', 'Sasha', 'Sky', 'Talia', 'Theo', 'Zara'];
+const familyNames = ['Bennett', 'Brooks', 'Chen', 'Costa', 'Cruz', 'Dawson', 'Diaz', 'Ellison', 'Flores',
+  'Hart', 'Hayes', 'Ito', 'Khan', 'Kim', 'Lin', 'Mendez', 'Navarro', 'Okafor', 'Patel', 'Reed',
+  'Rivera', 'Shah', 'Singh', 'Tan', 'Vale', 'Vega', 'Walker'];
+
+// A random name that differs from `current`.
+function randomName(current = '') {
+  const pick = names => names[Math.floor(Math.random() * names.length)];
+  let suggestion;
+  do {
+    suggestion = `${pick(givenNames)} ${pick(familyNames)}`;
+  } while (suggestion === current.trim());
+  return suggestion;
+}
+
 function randomId() {
   return [...crypto.getRandomValues(new Uint8Array(16))].map(value => value.toString(16).padStart(2, '0')).join('');
 }

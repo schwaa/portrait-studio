@@ -17,7 +17,9 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
+from actor_generation import actor_generation_routes
 from auth import exposure_warning, install_token_guard, load_api_token
+from casting_matches import casting_match_routes
 from episode_planner import planner_routes
 from errors import install_error_handlers, install_served_schema
 from provider_http import TRANSPORT_ERRORS
@@ -57,7 +59,12 @@ _ROOT_FILES = (
     'vision.html', 'batches.html', 'studio.css', 'ui.js', 'connection.js', 'library.js',
     'character.js', 'photos.js', 'jobs.js', 'upscale.js', 'edits.js', 'reference-sets.js',
     'cast.js', 'video-frames.js', 'training.js', 'planner.js', 'workflows.js', 'vision.js',
-    'batches.js',
+    'batches.js', 'actor-generation.js',
+)
+# Shared dialogs inlined at serve time: (marker, pages, file).
+_FRAGMENTS = (
+    (b'<!-- video-frame-dialog -->', {'index.html', 'character.html'}, 'video-frame-dialog.html'),
+    (b'<!-- actor-generation-dialog -->', {'index.html', 'planner.html'}, 'actor-generation-dialog.html'),
 )
 _WORKFLOW_GRAPHS = (
     'workflows/portrait-upscale-2x.json',
@@ -186,9 +193,9 @@ def create_app(config: StudioConnection, library: Path, *, bind_host: str = '127
     def asset_handler(filename, content_type):
         def static_asset():
             body = (ROOT / filename).read_bytes()
-            if filename in {'index.html', 'character.html'}:
-                fragment = (ROOT / 'video-frame-dialog.html').read_bytes()
-                body = body.replace(b'<!-- video-frame-dialog -->', fragment)
+            for marker, pages, name in _FRAGMENTS:
+                if filename in pages:
+                    body = body.replace(marker, (ROOT / name).read_bytes())
             return Response(body, media_type=content_type)
 
         return static_asset
@@ -237,6 +244,8 @@ def create_app(config: StudioConnection, library: Path, *, bind_host: str = '127
     vision = Vision(library, opener)
     studio = StudioEditor(config, opener)
     app.include_router(library_routes(library, vision))
+    app.include_router(casting_match_routes(library, vision))
+    app.include_router(actor_generation_routes(library, studio))
     for router in edit_routes(library, studio, vision):
         app.include_router(router)
     app.include_router(reference_set_routes(library, studio))

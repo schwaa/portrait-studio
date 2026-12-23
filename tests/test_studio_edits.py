@@ -116,6 +116,25 @@ class StudioEditTests(StudioHarness, unittest.TestCase):
         self.assertNotIn('images', self.submit()[1])
         self.assertNotIn('images', self.params[-1]['params'])
 
+    def test_casting_try_on_saves_only_the_chosen_preview(self):
+        first, second = uuid4().hex, uuid4().hex
+        for job in (first, second):
+            result = self.client.post(f'{self.route}/reference', headers=HEADERS,
+                                      data={'id': job, 'still': 'stills/01.png', 'auto_add': 'false',
+                                            'workflow': 'qwen-outfit-reference'},
+                                      files={'outfit': ('wardrobe.png', PNG + b'outfit', 'image/png')})
+            self.assertEqual(result.status_code, 202, result.text)
+        self.state = 'done'
+        for job in (first, second):
+            self.assertEqual(self.client.get(f'{self.route}/{job}').json()['status'], 'done')
+            self.assertEqual(self.client.get(f'{self.route}/{job}/preview').content, PNG + b'edited')
+        self.client.post(f'{self.route}/{first}/save', headers=HEADERS,
+                         json={'name': 'Casting outfit'}).raise_for_status()
+        self.assertEqual(sorted(job['saved'] for job in self.client.get(self.route).json()['jobs']), [False, True])
+        person = self.client.get(self.route.removesuffix('/edits')).json()
+        self.assertEqual(person['default_photo'], 'stills/01.png')
+        self.assertEqual(person['person']['canonical_still'], 'stills/01.png')
+
     def test_reference_rejects_invalid_input_and_unsupported_backend(self):
         self.assertEqual(self.outfit_reference(uuid4().hex, b'not an image').status_code, 400)
         self.assertEqual(self.outfit_reference(uuid4().hex, PNG + b'x' * (16 * 1024 * 1024)).status_code, 413)

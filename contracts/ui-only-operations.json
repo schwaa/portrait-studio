@@ -1,6 +1,26 @@
 {
   "operations": [
     {
+      "method": "POST",
+      "path": "/api/actor-generations",
+      "reason": "bundled UI only: actor generation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/actor-generations/{generation_id}",
+      "reason": "bundled UI only: actor generation"
+    },
+    {
+      "method": "GET",
+      "path": "/api/actor-generations/{generation_id}/images/{index}",
+      "reason": "bundled UI only: actor generation"
+    },
+    {
+      "method": "POST",
+      "path": "/api/casting/matches",
+      "reason": "bundled UI only: cast matching"
+    },
+    {
       "method": "GET",
       "path": "/api/batches",
       "reason": "bundled UI only: batch preparation page"

@@ -26,20 +26,9 @@ let videoFrame, videoFrameURL;
 byId('new-person').addEventListener('click', () => byId('create-panel').showModal());
 byId('import-person').addEventListener('click', () => byId('import-panel').showModal());
 
-const givenNames = ['Avery', 'Amara', 'Arden', 'Cass', 'Cleo', 'Dakota', 'Dara', 'Eden', 'Ellis', 'Emery',
-  'Isla', 'Jules', 'Kai', 'Kit', 'Lena', 'Mara', 'Micah', 'Morgan', 'Nico', 'Noor', 'Remy', 'Riley',
-  'Rowan', 'Sage', 'Sasha', 'Sky', 'Talia', 'Theo', 'Zara'];
-const familyNames = ['Bennett', 'Brooks', 'Chen', 'Costa', 'Cruz', 'Dawson', 'Diaz', 'Ellison', 'Flores',
-  'Hart', 'Hayes', 'Ito', 'Khan', 'Kim', 'Lin', 'Mendez', 'Navarro', 'Okafor', 'Patel', 'Reed',
-  'Rivera', 'Shah', 'Singh', 'Tan', 'Vale', 'Vega', 'Walker'];
-const pickName = names => names[Math.floor(Math.random() * names.length)];
 byId('random-name').addEventListener('click', () => {
   const field = createForm.elements.name;
-  let suggestion;
-  do {
-    suggestion = `${pickName(givenNames)} ${pickName(familyNames)}`;
-  } while (suggestion === field.value.trim());
-  field.value = suggestion;
+  field.value = randomName(field.value);
   if (createSource.value === 'video' && videoFrame) {
     byId('create-notice').textContent = 'Frame ready. Tap Save character to add it to the library.';
   }
@@ -260,15 +249,30 @@ stillInput.addEventListener('change', () => {
 });
 
 function updateCreateSource() {
-  const fromVideo = createSource.value === 'video';
-  byId('create-photo-source').hidden = fromVideo;
-  byId('create-video-source').hidden = !fromVideo;
-  stillInput.disabled = fromVideo;
-  stillInput.required = !fromVideo;
+  const fromPhotos = createSource.value === 'photos';
+  const describing = createSource.value === 'describe';
+  byId('create-photo-source').hidden = !fromPhotos;
+  byId('create-video-source').hidden = createSource.value !== 'video';
+  byId('create-describe-source').hidden = !describing;
+  // The generator has its own save button.
+  createForm.querySelector('button[type="submit"]').hidden = describing;
+  stillInput.disabled = !fromPhotos;
+  stillInput.required = fromPhotos;
   byId('create-notice').textContent = '';
 }
 createSource.addEventListener('change', updateCreateSource);
 updateCreateSource();
+
+byId('open-actor-generator').addEventListener('click', event => {
+  const button = event.currentTarget;
+  byId('create-panel').close();
+  openActorGeneration({
+    name: createForm.elements.name.value.trim(),
+    description: createForm.elements.description.value.trim(),
+    onSave: person => location.assign(characterUrl(person.id)),
+    onClose: () => { byId('create-panel').showModal(); button.focus(); },
+  });
+});
 
 document.addEventListener('create-character-video-frame', ({detail: frame}) => {
   videoFrame = frame;
@@ -304,6 +308,10 @@ async function send(form, route, body) {
 
 createForm.addEventListener('submit', event => {
   event.preventDefault();
+  if (createSource.value === 'describe') {
+    byId('open-actor-generator').click();
+    return;
+  }
   const fromVideo = createSource.value === 'video';
   if (fromVideo && !videoFrame) {
     byId('create-notice').textContent = 'Choose a frame from a video first.';

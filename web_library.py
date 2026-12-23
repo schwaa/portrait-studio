@@ -115,6 +115,34 @@ def _save_uploads(library, form, *, creating, deduplicate=False):
         return read_person(stored.name, library)
 
 
+def search_people(library, query, filters, *, descending=False):
+    """Return `(people, matches, unavailable)` for every package passing the search and trait filters."""
+    query = query.strip().casefold()
+    matches = {}
+    people = []
+    unavailable = 0
+    try:
+        for entry in library.iterdir():
+            if not entry.is_dir() or entry.name.startswith('.'):
+                continue
+            try:
+                person = read_person(entry.name, library)
+                if query and query not in person['name'].casefold() and query not in person['description'].casefold():
+                    continue
+                if filters:
+                    matched = match_profile(library, person['id'], filters)
+                    if matched is None:
+                        continue
+                    matches[person['id']] = matched
+                people.append(person)
+            except PackageError:
+                unavailable += 1
+    except FileNotFoundError:
+        pass
+    people.sort(key=lambda person: (person['name'].casefold(), person['id']), reverse=descending)
+    return people, matches, unavailable
+
+
 def library_routes(library: Path, vision) -> APIRouter:
     router = APIRouter(prefix='/api/people')
     get_person = person_reader(library)
@@ -122,32 +150,11 @@ def library_routes(library: Path, vision) -> APIRouter:
     @router.get('')
     def list_people(request: Request, page: int | None = Query(None, ge=1),
                     limit: int = Query(24, ge=1, le=60), sort: Literal['name', 'name-desc'] = 'name'):
-        query = request.query_params.get('q', '').strip().casefold()
         filters = {key: request.query_params[key] for key in OPTIONS if request.query_params.get(key)}
         if any(value not in OPTIONS[key] for key, value in filters.items()):
             raise HTTPException(400, 'Unrecognized profile filter.')
-        matches = {}
-        people = []
-        unavailable = 0
-        try:
-            for entry in library.iterdir():
-                if not entry.is_dir() or entry.name.startswith('.'):
-                    continue
-                try:
-                    person = read_person(entry.name, library)
-                    if query and query not in person['name'].casefold() and query not in person['description'].casefold():
-                        continue
-                    if filters:
-                        matched = match_profile(library, person['id'], filters)
-                        if matched is None:
-                            continue
-                        matches[person['id']] = matched
-                    people.append(person)
-                except PackageError:
-                    unavailable += 1
-        except FileNotFoundError:
-            pass
-        people.sort(key=lambda person: (person['name'].casefold(), person['id']), reverse=sort == 'name-desc')
+        people, matches, unavailable = search_people(library, request.query_params.get('q', ''), filters,
+                                                     descending=sort == 'name-desc')
         total = len(people)
         if page is not None:
             page = min(page, max(1, math.ceil(total / limit)))

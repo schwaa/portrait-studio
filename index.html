@@ -6,6 +6,7 @@
   <title>Actor library · Portrait Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <script src="/ui.js" defer></script>
+  <script src="/actor-generation.js" defer></script>
   <script src="/library.js" defer></script>
   <script src="/video-frames.js" defer></script>
 </head>
@@ -57,7 +58,7 @@
           <div class="name-controls"><input id="create-name" name="name" required maxlength="200" autofocus><button id="random-name" class="secondary" type="button">Random name</button></div>
         </div>
         <label>Description <textarea name="description" rows="3" maxlength="4000"></textarea></label>
-        <label>Portrait source <select id="create-source"><option value="photos">Photos</option><option value="video">Video</option></select></label>
+        <label>Portrait source <select id="create-source"><option value="photos">Photos</option><option value="video">Video</option><option value="describe">Describe</option></select></label>
         <div id="create-photo-source">
           <label>Reference stills <input id="stills" type="file" accept=".png,.jpg,.jpeg,.webp" multiple required></label>
           <p class="hint">Put the front view first. Choose any still as the canonical portrait.</p>
@@ -68,11 +69,16 @@
           <p id="create-frame-status" class="hint" role="status">The selected frame becomes this character’s first portrait.</p>
           <figure id="create-frame-preview" class="video-frame-figure" hidden><img alt="Selected canonical portrait"></figure>
         </div>
+        <div id="create-describe-source" hidden>
+          <button id="open-actor-generator" type="button" class="secondary">Generate candidates</button>
+          <p class="hint">Renders four pictures from the description above; you choose which one to save.</p>
+        </div>
         <button type="submit">Save character</button>
         <p id="create-notice" class="notice" role="status"></p>
       </form>
     </dialog>
     <!-- video-frame-dialog -->
+    <!-- actor-generation-dialog -->
     <dialog id="import-panel" aria-labelledby="import-title">
       <div class="detail-heading"><h2 id="import-title">Import a person package</h2><form method="dialog"><button class="secondary">Close</button></form></div>
       <form id="import-form">

@@ -102,58 +102,41 @@ function thumbnail(person) {
   return image;
 }
 
-const referenceMember = byId('reference-member');
-const referenceSet = byId('episode-reference-set');
-const referenceMode = byId('episode-pair');
-const referenceNotice = byId('episode-reference-notice');
-let referenceRequest = 0;
-
-async function loadSetsForMember() {
-  const request = ++referenceRequest;
-  const member = referenceMember.value;
-  const selected = episode();
-  referenceSet.replaceChildren(new Option('Use default photos', ''));
-  referenceSet.disabled = true;
-  byId('episode-pair-label').hidden = true;
-  referenceNotice.textContent = member ? 'Loading reference sets…' : 'Choose a cast member to assign a reference pair.';
-  if (!member || !selected) return;
-  try {
-    const sets = await api(`/api/people/${encodeURIComponent(member)}/reference-sets`);
-    if (request !== referenceRequest) return;
-    referenceSet.append(...sets.map(set => new Option(set.name, set.id)));
-    const choice = selected.references?.[member];
-    referenceSet.value = choice?.set_id ?? '';
-    referenceMode.value = choice?.mode ?? 'dialogue';
-    referenceSet.disabled = sets.length === 0;
-    byId('episode-pair-label').hidden = !referenceSet.value;
-    referenceNotice.textContent = sets.length ? '' : 'No saved sets for this character. You can generate one on their character page.';
-  } catch (error) { if (request === referenceRequest) referenceNotice.textContent = error.message; }
+// Stays empty unless this actor has a saved reference set to choose from.
+function photosField(selected, id) {
+  const field = node('div', undefined, 'cast-photos');
+  if (!draft.recurring.includes(id) || !selected.exclude.includes(id)) fillPhotosField(field, selected, id);
+  return field;
 }
 
-function drawReferenceMembers(selected) {
-  const active = new Set([...draft.recurring.filter(id => !selected.exclude.includes(id)), ...selected.guests]);
-  selected.references ??= {};
-  for (const id of Object.keys(selected.references)) if (!active.has(id)) delete selected.references[id];
-  const member = referenceMember.value;
-  referenceMember.replaceChildren(new Option('Choose a cast member', ''),
-    ...people.filter(person => active.has(person.id)).map(person => new Option(person.name, person.id)));
-  if (active.has(member)) referenceMember.value = member;
-  byId('episode-references').hidden = !active.size;
-  loadSetsForMember();
+async function fillPhotosField(field, selected, id) {
+  let sets;
+  try { sets = await api(`/api/people/${encodeURIComponent(id)}/reference-sets`); }
+  catch (error) {
+    field.append(node('p', `Could not load this actor’s saved sheets: ${error.message}`, 'hint'));
+    return;
+  }
+  const choice = selected.references?.[id];
+  if (!sets.length && !choice) return;
+  const select = node('select');
+  select.append(new Option('Default photos', ''), ...sets.flatMap(set => [
+    new Option(`${set.name}: Close-up + Front`, `${set.id} dialogue`),
+    new Option(`${set.name}: Front + Side`, `${set.id} wide`)]));
+  if (choice) {
+    const value = `${choice.set_id} ${choice.mode}`;
+    if (!sets.some(set => set.id === choice.set_id)) select.append(new Option('Missing sheet: choose again', value));
+    select.value = value;
+  }
+  select.addEventListener('change', () => {
+    const [set_id, mode] = select.value.split(' ');
+    if (set_id) selected.references[id] = {set_id, mode};
+    else delete selected.references[id];
+    markDirty();
+  });
+  const label = node('label', 'Photos sent to Studio (optional)');
+  label.append(select);
+  field.append(label);
 }
-
-referenceMember.addEventListener('change', loadSetsForMember);
-function updateMemberReference() {
-  const member = referenceMember.value;
-  const selected = episode();
-  if (!member || !selected) return;
-  if (referenceSet.value) selected.references[member] = {set_id: referenceSet.value, mode: referenceMode.value};
-  else delete selected.references[member];
-  byId('episode-pair-label').hidden = !referenceSet.value;
-  markDirty();
-}
-referenceSet.addEventListener('change', updateMemberReference);
-referenceMode.addEventListener('change', updateMemberReference);
 
 function castCard(id, kind, ...content) {
   const person = actor(id);
@@ -175,13 +158,18 @@ function regularCard(selected, id) {
   const input = node('input');
   input.type = 'checkbox';
   input.checked = !selected.exclude.includes(id);
+  let photos = photosField(selected, id);
   input.addEventListener('change', () => {
     toggle(selected.exclude, id, !input.checked);
-    drawReferenceMembers(selected);
+    if (!input.checked) delete selected.references[id];
+    // Replaced in place so the checkbox keeps focus.
+    const next = photosField(selected, id);
+    photos.replaceWith(next);
+    photos = next;
     markDirty();
   });
   label.append(input, 'In this episode');
-  return castCard(id, 'Regular', label, actionButton('Remove from show', () => {
+  return castCard(id, 'Regular', label, photos, actionButton('Remove from show', () => {
     setRegular(id, false);
     byId('add-cast').focus();
   }));
@@ -212,7 +200,6 @@ function removeGuest(selected, id) {
   delete selected.guest_pitches?.[id];
   delete selected.references?.[id];
   drawCast(selected);
-  drawReferenceMembers(selected);
   markDirty();
 }
 
@@ -220,6 +207,7 @@ function guestCard(selected, id) {
   return castCard(id, 'Guest',
     pitchField(selected, id, 'role', 'Role', 120),
     pitchField(selected, id, 'why', 'Why this actor fits', 1000, 3),
+    photosField(selected, id),
     actionButton('Remove from episode', () => {
       removeGuest(selected, id);
       byId('add-cast').focus();
@@ -227,6 +215,9 @@ function guestCard(selected, id) {
 }
 
 function drawCast(selected) {
+  const active = new Set([...draft.recurring.filter(id => !selected.exclude.includes(id)), ...selected.guests]);
+  selected.references ??= {};
+  for (const id of Object.keys(selected.references)) if (!active.has(id)) delete selected.references[id];
   const container = byId('episode-cast');
   container.replaceChildren(...draft.recurring.map(id => regularCard(selected, id)),
     ...selected.guests.map(id => guestCard(selected, id)));
@@ -241,10 +232,10 @@ function syncPicker() {
   const guestsFull = selected.guests.length >= CAST_LIMIT;
   byId('regular-limit').hidden = !regularsFull;
   byId('guest-limit').hidden = !guestsFull;
-  for (const item of pickerPeople.children) {
-    const [regular, guest] = item.querySelectorAll('button');
-    const isRegular = draft.recurring.includes(item.dataset.person);
-    const isGuest = selected.guests.includes(item.dataset.person);
+  for (const box of picker.querySelectorAll('.pick-actions')) {
+    const [regular, guest] = box.querySelectorAll('button');
+    const isRegular = draft.recurring.includes(box.dataset.person);
+    const isGuest = selected.guests.includes(box.dataset.person);
     regular.setAttribute('aria-pressed', String(isRegular));
     guest.setAttribute('aria-pressed', String(isGuest));
     regular.disabled = regularsFull && !isRegular;
@@ -252,16 +243,7 @@ function syncPicker() {
   }
 }
 
-function pickerCard(person, match, preferred) {
-  const photo = match ? (match.id ? `look:${match.id}` : person.canonical_still) : preferred ?? person.canonical_still;
-  const image = node('img');
-  image.alt = '';
-  image.loading = 'lazy';
-  image.decoding = 'async';
-  image.src = photoUrl(person, photo);
-  const info = node('div', undefined, 'person-caption');
-  info.append(node('strong', person.name));
-  if (match?.id) info.append(node('small', `Match: ${match.name}`, 'match-label'));
+function castButtons(person) {
   const regular = actionButton('Regular', () => {
     setRegular(person.id, !draft.recurring.includes(person.id));
     syncPicker();
@@ -273,29 +255,110 @@ function pickerCard(person, match, preferred) {
     else {
       selected.guests.push(person.id);
       drawCast(selected);
-      drawReferenceMembers(selected);
       markDirty();
     }
     syncPicker();
   });
   guest.setAttribute('aria-label', `Guest: ${person.name}`);
   const buttons = node('div', undefined, 'pick-actions');
+  buttons.dataset.person = person.id;
   buttons.append(regular, guest);
+  return buttons;
+}
+
+function pickerCard(person, match, preferred, reason) {
+  const photo = match ? (match.id ? `look:${match.id}` : person.canonical_still) : preferred ?? person.canonical_still;
+  const image = node('img');
+  image.alt = '';
+  image.loading = 'lazy';
+  image.decoding = 'async';
+  image.src = photoUrl(person, photo);
+  const info = node('div', undefined, 'person-caption');
+  info.append(node('strong', person.name));
+  if (match?.id) info.append(node('small', `Match: ${match.name}`, 'match-label'));
+  if (reason) info.append(node('small', reason, 'match-reason'));
+  const {picked} = casting().compare;
+  // The comparison uses whichever photo this actor was last shown with.
+  if (picked.has(person.id)) picked.set(person.id, {person, photo});
+  const compare = node('label', undefined, 'pick-compare');
+  const box = node('input');
+  box.type = 'checkbox';
+  box.checked = picked.has(person.id);
+  box.setAttribute('aria-label', `Compare: ${person.name}`);
+  box.addEventListener('change', () => pick(person, photo, box.checked));
+  compare.append(box, 'Compare');
   const card = node('div', undefined, 'person');
-  card.append(image, info, buttons);
+  card.append(image, info, compare, castButtons(person));
   const item = node('li');
   item.dataset.person = person.id;
+  item.dataset.photo = photo;
   item.append(card);
   return item;
 }
 
+function addPeople(rows) {
+  for (const person of rows) {
+    if (!peopleById.has(person.id)) people.push(person);
+    peopleById.set(person.id, person);
+  }
+}
+
+const briefInput = byId('picker-brief');
+const backToBrowsing = byId('back-to-browsing');
+const newFromBrief = byId('new-from-brief');
 let pickerPage = 1;
 let pickerRequest = 0;
+let pickerLoading = false;
+let matchAbort;
+// null while browsing, the submitted brief while ranking, '' once that brief has been edited.
+let matchBrief = null;
+
+function cancelPickerLoad() {
+  pickerRequest++;
+  matchAbort?.abort();
+  pickerLoading = false;
+}
+
+function pickerFilters() {
+  return Object.fromEntries([...pickerTraits.querySelectorAll('select')]
+    .filter(select => select.value).map(select => [select.name, select.value]));
+}
+
+async function loadMatches() {
+  cancelPickerLoad();
+  const request = pickerRequest;
+  matchAbort = new AbortController();
+  const status = byId('picker-status');
+  status.textContent = 'Matching actors…';
+  byId('picker-more').hidden = true;
+  pickerPeople.replaceChildren();
+  pickerLoading = true;
+  try {
+    const result = await api('/api/casting/matches', {method: 'POST', signal: matchAbort.signal,
+      body: {brief: matchBrief, q: pickerSearch.value.trim(), traits: pickerFilters()}});
+    if (request !== pickerRequest) return;
+    addPeople(result.people);
+    pickerPeople.append(...result.people.map(person => pickerCard(person, result.matches[person.id],
+      result.default_photos[person.id], result.reasons[person.id])));
+    status.textContent = !result.total ? 'No suggested matches. Change the filters or description, or create a new actor.'
+      : result.total > result.people.length ? `Top ${result.people.length} of ${result.total} suggested matches`
+      : `${result.total} suggested ${result.total === 1 ? 'match' : 'matches'}`;
+    syncPicker();
+  } catch (error) { if (request === pickerRequest) status.textContent = error.message; }
+  if (request === pickerRequest) pickerLoading = false;
+}
+
+function refreshPicker() {
+  if (matchBrief === null) loadPicker();
+  else if (matchBrief) loadMatches();
+}
+
 async function loadPicker(page = 1) {
-  const request = ++pickerRequest;
-  const params = new URLSearchParams({page, limit: 24});
+  cancelPickerLoad();
+  const request = pickerRequest;
+  pickerLoading = true;
+  const params = new URLSearchParams({page, limit: 24, ...pickerFilters()});
   if (pickerSearch.value.trim()) params.set('q', pickerSearch.value.trim());
-  for (const select of pickerTraits.querySelectorAll('select')) if (select.value) params.set(select.name, select.value);
   const status = byId('picker-status');
   const more = byId('picker-more');
   status.textContent = 'Loading actors…';
@@ -309,10 +372,7 @@ async function loadPicker(page = 1) {
       profileFields(pickerTraits, {}, true);
     }
     pickerPage = library.page;
-    for (const person of library.people) {
-      if (!peopleById.has(person.id)) people.push(person);
-      peopleById.set(person.id, person);
-    }
+    addPeople(library.people);
     pickerPeople.append(...library.people.map(person =>
       pickerCard(person, library.matches[person.id], library.default_photos[person.id])));
     status.textContent = library.total ? `${library.total} ${library.total === 1 ? 'actor' : 'actors'}`
@@ -320,12 +380,331 @@ async function loadPicker(page = 1) {
     more.hidden = pickerPeople.children.length >= library.total;
     syncPicker();
   } catch (error) { if (request === pickerRequest) status.textContent = error.message; }
+  if (request === pickerRequest) pickerLoading = false;
 }
+
+const COMPARE_LIMIT = 8;
+const OUTFIT_BYTES = 16 * 1024 * 1024;
+const compareToggle = byId('compare-toggle');
+const comparePanel = byId('compare-panel');
+const compareNotice = byId('compare-notice');
+const outfitText = byId('outfit-text');
+const outfitFile = byId('outfit-file');
+const outfitPreview = byId('outfit-preview');
+const tryOutfit = byId('try-outfit');
+// Briefs, shortlists and try-on results per episode, kept only while this page is open.
+const castingByEpisode = new Map();
+let outfitURL;
+let stopComparePolling;
+let sending = Promise.resolve();
+
+function casting() {
+  const selected = episode();
+  const key = `${draft.id}/${selected.episode_id ?? selected.film_id}`;
+  if (!castingByEpisode.has(key)) {
+    castingByEpisode.set(key, {brief: '', compare: {on: false, picked: new Map(), mode: 'text', text: '', file: null, rows: []}});
+  }
+  return castingByEpisode.get(key);
+}
+
+function drawShortlist() {
+  const {picked, rows} = casting().compare;
+  byId('compare-count').textContent = `${picked.size} of ${COMPARE_LIMIT} actors selected`;
+  byId('compare-shortlist').replaceChildren(...[...picked.values()].map(({person}) => {
+    const button = actionButton(`${person.name} ×`, () => {
+      pick(person, '', false);
+      compareToggle.focus();
+    });
+    button.setAttribute('aria-label', `Remove ${person.name} from comparison`);
+    const item = node('li');
+    item.append(button);
+    return item;
+  }));
+  for (const item of picker.querySelectorAll('li[data-person]')) {
+    item.querySelector('.pick-compare input').checked = picked.has(item.dataset.person);
+  }
+  tryOutfit.textContent = `Try outfit on ${picked.size} ${picked.size === 1 ? 'actor' : 'actors'}`;
+  tryOutfit.disabled = !picked.size || rows.some(row => ['waiting', 'submitting'].includes(row.status));
+}
+
+function pick(person, photo, checked) {
+  const {picked} = casting().compare;
+  compareNotice.textContent = '';
+  if (!checked) picked.delete(person.id);
+  else if (picked.size < COMPARE_LIMIT) picked.set(person.id, {person, photo});
+  else compareNotice.textContent = `Compare up to ${COMPARE_LIMIT} actors. Remove one to add another.`;
+  drawShortlist();
+}
+
+function drawOutfit() {
+  const {mode, text, file} = casting().compare;
+  for (const radio of comparePanel.querySelectorAll('input[name=outfit-mode]')) radio.checked = radio.value === mode;
+  byId('outfit-text-field').hidden = mode !== 'text';
+  byId('outfit-file-field').hidden = mode !== 'image';
+  outfitText.value = text;
+  if (outfitURL) URL.revokeObjectURL(outfitURL);
+  outfitURL = mode === 'image' && file ? URL.createObjectURL(file) : undefined;
+  outfitPreview.hidden = !outfitURL;
+  if (outfitURL) outfitPreview.querySelector('img').src = outfitURL;
+}
+
+function editsUrl(row, suffix = '') { return personEndpoint(row.person.id, `/edits${suffix}`); }
+
+function updateRow(row) {
+  const view = row.view;
+  const label = {waiting: 'Waiting to send…', submitting: 'Sending…', queued: 'Queued', running: 'Rendering…',
+    done: row.saved ? 'Saved as a look.' : 'Done. Not saved.', failed: 'Failed.', unknown: 'Submission not confirmed.'}[row.status];
+  view.status.textContent = row.error ? `${label} ${row.error}` : label;
+  view.result.hidden = row.status !== 'done';
+  if (row.status === 'done' && !view.image.hasAttribute('src')) view.image.src = editsUrl(row, `/${row.id}/preview`);
+  view.retry.hidden = row.status !== 'failed' && !row.lost;
+  view.save.hidden = row.status !== 'done';
+  view.name.disabled = view.saveButton.disabled = row.saved || row.saving;
+}
+
+function photoFigure(caption, image) {
+  const figure = node('figure');
+  figure.append(image, node('figcaption', caption));
+  return figure;
+}
+
+function rowElement(row) {
+  if (row.view) return row.view.item;
+  const original = node('img');
+  original.alt = `${row.person.name}, current photo`;
+  original.src = row.photo.startsWith('look:') ? editsUrl(row, `/${row.photo.slice(5)}/preview`) : stillUrl(row.person, row.photo);
+  const image = node('img');
+  image.alt = `${row.person.name}, wearing the outfit`;
+  const result = photoFigure('Try-on', image);
+  const pair = node('div', undefined, 'compare-pair');
+  pair.append(photoFigure('Current', original), result);
+  const status = node('p');
+  status.setAttribute('role', 'status');
+  const retry = actionButton('Retry', () => {
+    Object.assign(row, {id: randomId(), lost: false});
+    queueRow(row);
+    drawShortlist();
+  });
+  retry.setAttribute('aria-label', `Retry: ${row.person.name}`);
+  const label = node('label', 'Look name');
+  const name = node('input');
+  name.maxLength = 120;
+  name.value = 'Casting outfit';
+  label.append(name);
+  const saveButton = actionButton('Save look', async () => {
+    row.saving = true;
+    updateRow(row);
+    try {
+      const job = await api(editsUrl(row, `/${row.id}/save`), {method: 'POST', body: {name: name.value.trim() || 'Casting outfit'}});
+      row.saved = job.saved;
+      row.error = '';
+    } catch (error) { row.error = error.message; }
+    row.saving = false;
+    updateRow(row);
+  });
+  saveButton.setAttribute('aria-label', `Save look: ${row.person.name}`);
+  const save = node('div');
+  save.append(label, saveButton);
+  const item = node('li', undefined, 'compare-row');
+  item.append(node('strong', row.person.name), pair, status, retry, save, castButtons(row.person));
+  row.view = {item, status, result, image, retry, save, name, saveButton};
+  updateRow(row);
+  return item;
+}
+
+function drawResults() {
+  byId('compare-results').replaceChildren(...casting().compare.rows.map(rowElement));
+}
+
+function drawCompare() {
+  const {on} = casting().compare;
+  comparePanel.hidden = !on;
+  picker.classList.toggle('comparing', on);
+  compareToggle.setAttribute('aria-expanded', String(on));
+  compareNotice.textContent = '';
+  outfitFile.value = '';
+  drawOutfit();
+  drawResults();
+  drawShortlist();
+}
+
+function applyJob(row, job) {
+  Object.assign(row, {status: job.status, error: job.error || job.poll_error || '', saved: Boolean(job.saved)});
+}
+
+async function sendRow(row) {
+  row.status = 'submitting';
+  updateRow(row);
+  const {mode, text, file} = row.outfit;
+  let url = editsUrl(row);
+  let body = {id: row.id, still: row.photo, prompt: text, workflow: 'qwen-outfit', auto_add: false};
+  if (mode === 'image') {
+    url += '/reference';
+    body = new FormData();
+    for (const [key, value] of Object.entries({id: row.id, still: row.photo, workflow: 'qwen-outfit-reference', auto_add: 'false'})) {
+      body.append(key, value);
+    }
+    body.append('outfit', file);
+  }
+  try { applyJob(row, await api(url, {method: 'POST', body})); }
+  catch (error) {
+    // Only a rejection proves nothing was queued; otherwise polling checks this same ID.
+    row.status = error.status >= 400 && error.status < 500 ? 'failed' : 'unknown';
+    row.error = error.message;
+  }
+  updateRow(row);
+  if (picker.open) drawShortlist();
+}
+
+// One upload at a time, in the order they were requested.
+function queueRow(row) {
+  Object.assign(row, {status: 'waiting', error: ''});
+  updateRow(row);
+  sending = sending.then(() => sendRow(row));
+}
+
+async function pollRows() {
+  for (const row of casting().compare.rows) {
+    if (row.lost || !['queued', 'running', 'unknown'].includes(row.status)) continue;
+    try { applyJob(row, await api(editsUrl(row, `/${row.id}`))); }
+    catch (error) {
+      row.lost = error.status === 404;
+      row.error = row.lost ? 'Check Imagination Studio before retrying.' : error.message;
+    }
+    updateRow(row);
+  }
+}
+
+function watchRows() {
+  stopComparePolling?.();
+  stopComparePolling = pollWhileVisible(2000, pollRows, 0);
+}
+
+compareToggle.addEventListener('click', () => {
+  const {compare} = casting();
+  compare.on = !compare.on;
+  drawCompare();
+  syncPicker();
+});
+byId('compare-all').addEventListener('click', () => {
+  const {picked} = casting().compare;
+  let left = 0;
+  for (const item of pickerPeople.children) {
+    const id = item.dataset.person;
+    if (picked.has(id)) continue;
+    if (picked.size < COMPARE_LIMIT) picked.set(id, {person: actor(id), photo: item.dataset.photo});
+    else left++;
+  }
+  compareNotice.textContent = left
+    ? `Compare up to ${COMPARE_LIMIT} actors: ${left} visible ${left === 1 ? 'actor was' : 'actors were'} left unchecked.` : '';
+  drawShortlist();
+});
+for (const radio of comparePanel.querySelectorAll('input[name=outfit-mode]')) {
+  radio.addEventListener('change', () => { casting().compare.mode = radio.value; drawOutfit(); });
+}
+outfitText.addEventListener('input', () => { casting().compare.text = outfitText.value; });
+outfitFile.addEventListener('change', () => {
+  const file = outfitFile.files[0];
+  const usable = file && ['image/png', 'image/jpeg', 'image/webp'].includes(file.type) && file.size <= OUTFIT_BYTES;
+  compareNotice.textContent = file && !usable ? 'Choose a PNG, JPEG, or WebP outfit photo up to 16 MiB.' : '';
+  casting().compare.file = usable ? file : null;
+  if (!usable) outfitFile.value = '';
+  drawOutfit();
+});
+tryOutfit.addEventListener('click', () => {
+  const {compare} = casting();
+  const outfit = Object.freeze({mode: compare.mode, text: compare.text.trim(), file: compare.file});
+  if (outfit.mode === 'text' ? !outfit.text : !outfit.file) {
+    compareNotice.textContent = outfit.mode === 'text' ? 'Describe the outfit first.' : 'Choose an outfit photo first.';
+    return;
+  }
+  compareNotice.textContent = '';
+  compare.rows = [...compare.picked.values()].map(({person, photo}) =>
+    ({person, photo, outfit, id: randomId(), status: 'waiting', error: '', saved: false}));
+  drawResults();
+  compare.rows.forEach(queueRow);
+  drawShortlist();
+  syncPicker();
+});
+
+let newActorEpisode;
+function openPicker() {
+  const state = casting();
+  matchBrief = null;
+  backToBrowsing.hidden = true;
+  briefInput.value = state.brief;
+  if (newActorEpisode !== state) {
+    newActorEpisode = state;
+    byId('new-actor').hidden = true;
+    byId('new-actor-list').replaceChildren();
+  }
+  drawCompare();
+  picker.showModal();
+  syncPicker();
+  loadPicker();
+  watchRows();
+}
+
+picker.addEventListener('close', () => {
+  if (picker.open) return;
+  const interrupted = pickerLoading;
+  cancelPickerLoad();
+  clearTimeout(pickerTimer);
+  pickerLoading = interrupted;
+  stopComparePolling?.();
+});
+
+briefInput.addEventListener('input', () => {
+  casting().brief = briefInput.value;
+  if (matchBrief === null) return;
+  matchBrief = '';
+  cancelPickerLoad();
+  pickerPeople.replaceChildren();
+  byId('picker-status').textContent = 'Description changed. Click Find matches again.';
+});
+byId('find-matches').addEventListener('click', () => {
+  const brief = briefInput.value.trim();
+  if (!brief) {
+    byId('picker-status').textContent = 'Enter a character description to find matches.';
+    briefInput.focus();
+    return;
+  }
+  matchBrief = brief;
+  backToBrowsing.hidden = false;
+  loadMatches();
+});
+backToBrowsing.addEventListener('click', () => {
+  matchBrief = null;
+  backToBrowsing.hidden = true;
+  loadPicker();
+  briefInput.focus();
+});
+newFromBrief.addEventListener('click', () => {
+  let saved;
+  picker.close();
+  openActorGeneration({
+    description: briefInput.value.trim(),
+    onSave: person => {
+      saved = person;
+      addPeople([person]);
+      byId('new-actor-list').replaceChildren(pickerCard(person));
+      byId('new-actor').hidden = false;
+      syncPicker();
+    },
+    onClose: () => {
+      picker.showModal();
+      syncPicker();
+      if (pickerLoading) refreshPicker();
+      watchRows();
+      (saved ? byId('new-actor-list').querySelector('.pick-actions button:not(:disabled)') : newFromBrief)?.focus();
+    },
+  });
+});
 
 function setRegular(id, checked) {
   const affected = draft.episodes.filter(item => checked ? item.guest_pitches?.[id]
     : item.exclude.includes(id) || item.references?.[id]).map(episodeLabel);
-  const loss = checked ? 'guest role notes' : 'reference set and skip choices';
+  const loss = checked ? 'guest role notes' : 'photo and skip choices';
   if (affected.length && !confirm(`This deletes ${actor(id).name}'s ${loss} in: ${affected.join(', ')}. Continue?`)) return;
   toggle(draft.recurring, id, checked);
   for (const item of draft.episodes) {
@@ -401,7 +780,6 @@ function drawEpisode() {
   titleInput.value = selected.title ?? '';
   pitchInput.value = selected.pitch ?? '';
   drawCast(selected);
-  drawReferenceMembers(selected);
 }
 
 function drawPlan() {
@@ -469,16 +847,16 @@ titleInput.addEventListener('input', () => {
 });
 pitchInput.addEventListener('input', () => { episode().pitch = pitchInput.value; markDirty(); });
 
-byId('add-cast').addEventListener('click', () => {
-  picker.showModal();
-  loadPicker();
-});
+byId('add-cast').addEventListener('click', openPicker);
 let pickerTimer;
 pickerSearch.addEventListener('input', () => {
   clearTimeout(pickerTimer);
-  pickerTimer = setTimeout(() => loadPicker(), 200);
+  cancelPickerLoad();
+  pickerLoading = true;
+  // Ranking calls the model, so wait longer for typing to stop.
+  pickerTimer = setTimeout(refreshPicker, matchBrief === null ? 200 : 600);
 });
-pickerTraits.addEventListener('change', () => loadPicker());
+pickerTraits.addEventListener('change', refreshPicker);
 byId('picker-more').addEventListener('click', () => loadPicker(pickerPage + 1));
 
 linkFilm.addEventListener('change', syncControls);

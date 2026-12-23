@@ -15,9 +15,10 @@ def pages():
 
 def page_html(path):
     html = path.read_text(encoding='utf-8')
-    marker = '<!-- video-frame-dialog -->'
-    if marker in html:
-        html = html.replace(marker, (ROOT / 'video-frame-dialog.html').read_text(encoding='utf-8'))
+    for name in ('video-frame-dialog', 'actor-generation-dialog'):
+        marker = f'<!-- {name} -->'
+        if marker in html:
+            html = html.replace(marker, (ROOT / f'{name}.html').read_text(encoding='utf-8'))
     return html
 
 

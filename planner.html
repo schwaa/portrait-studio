@@ -6,6 +6,7 @@
   <title>Shows &amp; episodes · Portrait Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <script src="/ui.js" defer></script>
+  <script src="/actor-generation.js" defer></script>
   <script src="/planner.js" defer></script>
 </head>
 <body>
@@ -49,13 +50,6 @@
             <label>Episode pitch <textarea id="episode-pitch" rows="5" maxlength="2000"></textarea></label>
             <div class="detail-heading"><h2>Cast</h2><button id="add-cast" type="button">+ Add cast</button></div>
             <div id="episode-cast" class="cast-grid"></div>
-            <fieldset id="episode-references" class="trait-grid">
-              <legend>Reference sets for this episode</legend>
-              <label>Cast member <select id="reference-member"></select></label>
-              <label>Reference set <select id="episode-reference-set"></select></label>
-              <label id="episode-pair-label" hidden>Reference pair <select id="episode-pair"><option value="dialogue">Close-up + Front</option><option value="wide">Front + Side</option></select></label>
-              <p id="episode-reference-notice" class="hint" role="status"></p>
-            </fieldset>
             <button id="delete-episode" type="button" class="danger secondary">Delete episode</button>
           </fieldset>
         </section>
@@ -70,7 +64,7 @@
             <p id="film-notice" class="hint"></p>
           </fieldset>
           <div id="transfer-controls" hidden>
-            <p>Uses the reference pair selected for each character, or their default photo and remaining originals. Existing film cast is never removed or replaced.</p>
+            <p>Sends the photos chosen on each cast card, otherwise the actor’s default photo and remaining originals. Existing film cast is never removed or replaced.</p>
             <button id="preview-cast" type="button" class="secondary">Preview cast</button>
             <div id="cast-preview" hidden>
               <h3 id="preview-film"></h3>
@@ -84,6 +78,32 @@
     <dialog id="cast-picker" class="sheet-dialog" aria-labelledby="picker-title">
       <div class="detail-heading"><h2 id="picker-title">Add cast</h2><form method="dialog"><button class="secondary">Done</button></form></div>
       <p class="hint">Regulars appear in every episode of the show. Guests appear in this episode only.</p>
+      <label class="picker-field">Character description <textarea id="picker-brief" rows="3" maxlength="4000" placeholder="Paste a book or episode description of the character"></textarea></label>
+      <div class="actions">
+        <button id="find-matches" type="button">Find matches</button>
+        <button id="back-to-browsing" type="button" class="secondary" hidden>Back to browsing</button>
+        <button id="new-from-brief" type="button" class="secondary">+ New actor from this</button>
+        <button id="compare-toggle" type="button" class="secondary" aria-expanded="false" aria-controls="compare-panel">Compare outfits</button>
+      </div>
+      <div id="new-actor" hidden><h3>New actor</h3><ul id="new-actor-list" class="people"></ul></div>
+      <section id="compare-panel" class="compare-panel" aria-label="Compare outfits" hidden>
+        <div class="actions">
+          <p id="compare-count" role="status"></p>
+          <button id="compare-all" type="button" class="secondary">Select all visible</button>
+        </div>
+        <ul id="compare-shortlist" class="shortlist" aria-label="Actors to compare"></ul>
+        <fieldset class="compare-mode">
+          <legend>Outfit</legend>
+          <label><input type="radio" name="outfit-mode" value="text" checked> Description</label>
+          <label><input type="radio" name="outfit-mode" value="image"> Reference photo (best for exact comparisons)</label>
+        </fieldset>
+        <label id="outfit-text-field" class="picker-field">Outfit description <textarea id="outfit-text" rows="2" maxlength="4000"></textarea></label>
+        <label id="outfit-file-field" class="picker-field" hidden>Outfit photo <input id="outfit-file" type="file" accept=".png,.jpg,.jpeg,.webp"></label>
+        <figure id="outfit-preview" class="outfit-preview" hidden><img alt="Outfit reference"></figure>
+        <p id="compare-notice" class="notice" role="status"></p>
+        <button id="try-outfit" type="button">Try outfit on 0 actors</button>
+        <ul id="compare-results" class="compare-results"></ul>
+      </section>
       <input id="picker-search" type="search" placeholder="Search by name or description" aria-label="Search actors">
       <div id="picker-traits" class="trait-grid"></div>
       <p id="picker-status" role="status"></p>
@@ -92,6 +112,7 @@
       <ul id="picker-people" class="people"></ul>
       <button id="picker-more" type="button" class="secondary" hidden>Show more</button>
     </dialog>
+    <!-- actor-generation-dialog -->
     <div class="save-row">
       <div class="actions" id="save-actions" hidden>
         <button id="save-plan" type="button">Save plan</button>

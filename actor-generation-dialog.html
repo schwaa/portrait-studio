@@ -1,0 +1,16 @@
+    <dialog id="actor-generator" class="sheet-dialog" aria-labelledby="generator-title">
+      <div class="detail-heading"><h2 id="generator-title">New actor from a description</h2><form method="dialog"><button class="secondary">Close</button></form></div>
+      <form id="generator-form">
+        <div class="name-field">
+          <label for="generator-name">Name</label>
+          <div class="name-controls"><input id="generator-name" maxlength="200"><button id="generator-random" class="secondary" type="button">Random name</button></div>
+        </div>
+        <label>Description <textarea id="generator-description" rows="4" maxlength="4000" required></textarea></label>
+        <button id="generator-generate">Generate 4</button>
+        <p class="hint">Rendered with Qwen in Imagination Studio. That model is licensed for research and non-commercial use.</p>
+      </form>
+      <p id="generator-status" class="notice" role="status"></p>
+      <ul id="generator-candidates" class="candidate-grid" aria-label="Candidates"></ul>
+      <button id="generator-save" type="button" hidden>Save character</button>
+      <p id="generator-notice" class="notice" role="status"></p>
+    </dialog>

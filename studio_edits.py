@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import secrets
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote
@@ -9,6 +10,7 @@ from urllib.parse import quote
 from media import IMAGE_TYPES
 from provider_http import (
     MAX_IMAGE,
+    TRANSPORT_ERRORS,
     StudioEditError,
     checked_image,
     if_deleted,
@@ -21,6 +23,12 @@ from studio_client import StudioClient
 
 MODEL = 'qwen'
 LABEL = 'Qwen 2.1 Turbo'
+SCOUT_PROMPT = ('Single fictional actor, full-body front view from head to toe, neutral standing pose, '
+                'plain studio background, one person, no text.')
+
+
+class ScoutNotSubmitted(StudioEditError):
+    """The actor render was refused before anything was queued."""
 
 
 class StudioEditor(StudioClient):
@@ -65,20 +73,49 @@ class StudioEditor(StudioClient):
             raise StudioEditError('Studio did not return a usable job ID.')
         return upstream_id
 
+    def submit_actor_scout(self, description, generation_id):
+        try:
+            models = self.get_json('/api/state').get('image_models')
+        except HTTPError as error:
+            with error:
+                raise ScoutNotSubmitted(f'Imagination Studio returned HTTP {error.code}.') from error
+        except StudioEditError as error:
+            raise ScoutNotSubmitted(str(error)) from error
+        except TRANSPORT_ERRORS as error:
+            raise ScoutNotSubmitted('Could not reach Imagination Studio.') from error
+        if not isinstance(models, list) or not any(
+            isinstance(model, dict) and model.get('id') == MODEL for model in models
+        ):
+            raise ScoutNotSubmitted(f'{LABEL} is not available for pictures in Imagination Studio.')
+        body = {'kind': 'scout', 'title': self.scout_title(generation_id), 'params': {
+            'prompt': f'{SCOUT_PROMPT} {description}', 'count': 4, 'seed': secrets.randbits(31),
+            'image_model': MODEL, 'preset': '2k',
+        }}
+        upstream_id = self.post_json('/api/jobs', json.dumps(body).encode()).get('id')
+        if not valid_job_id(upstream_id):
+            raise StudioEditError('Studio did not return a usable job ID.')
+        return upstream_id
+
+    @staticmethod
+    def scout_title(generation_id):
+        return f'Portrait Studio actor {generation_id}'
+
     @staticmethod
     def title(job_id):
         return f'Portrait Studio {job_id}'
 
-    def find_job(self, job_id):
+    def find_job(self, job_id, kind='edit', title=None):
         try:
-            rows = self.get_json('/api/jobs', expect=list)
+            # The listing carries every job's params and log, well past the default 1 MiB.
+            rows = self.get_json('/api/jobs', expect=list, limit=32 * 1024 * 1024)
         except HTTPError as error:
             if missing_listing(error):
                 return None
             raise
+        title = title or self.title(job_id)
         matches = [row['id'] for row in rows
-                   if isinstance(row, dict) and row.get('kind') == 'edit'
-                   and row.get('title') == self.title(job_id) and valid_job_id(row.get('id'))]
+                   if isinstance(row, dict) and row.get('kind') == kind
+                   and row.get('title') == title and valid_job_id(row.get('id'))]
         return matches[0] if len(matches) == 1 else None
 
     def job(self, upstream_id):
